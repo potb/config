@@ -1,17 +1,6 @@
 {
   description = "NixOS and nix-darwin configuration for charon, kerberos, nyx and new-horizons";
 
-  nixConfig = {
-    extra-substituters = [
-      "https://potb.cachix.org"
-      "https://hyprland.cachix.org"
-    ];
-    extra-trusted-public-keys = [
-      "potb.cachix.org-1:byvGn6qmFOaccjc7kbUMNKLJaCyn/B8HqGNG4gxI6P0="
-      "hyprland.cachix.org-1:a7pgxzMz7+chwVL3/pzj6jIBMioiJM7ypFP8PwtkuGc="
-    ];
-  };
-
   inputs = {
     nixpkgs = {
       url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -104,8 +93,23 @@
       flake = false;
     };
 
+    jcode = {
+      url = "github:1jehuang/jcode";
+      flake = false;
+    };
+
+    drowse = {
+      url = "github:figsoda/drowse";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
     tsm-app = {
       url = "github:exceptionptr/tsm-app-linux/v1.1.15";
+      flake = false;
+    };
+
+    computer-use-linux = {
+      url = "github:agent-sh/computer-use-linux/v0.7.1";
       flake = false;
     };
 
@@ -381,6 +385,7 @@
               home-manager.useUserPackages = true;
               home-manager.sharedModules = [
                 inputs.nixvim.homeModules.nixvim
+                inputs.sops-nix.homeManagerModules.sops
               ];
               home-manager.extraSpecialArgs = {inherit inputs;};
               home-manager.backupFileExtension = "backup";

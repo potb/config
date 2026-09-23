@@ -5,8 +5,21 @@
   agent-browser = final.callPackage ../pkgs/agent-browser/package.nix {
     src = inputs.agent-browser;
   };
+  jcode = final.callPackage ../pkgs/jcode/package.nix {
+    pkgs = final;
+    src = inputs.jcode;
+    patches = [
+      ../pkgs/jcode/no-macos-option-char-shortcuts.patch
+      ../pkgs/jcode/claude-account-auth-lock.patch
+      ../pkgs/jcode/keep-swarm-workers-alive.patch
+    ];
+    drowse = inputs.drowse.lib.${final.stdenv.hostPlatform.system};
+  };
   tsm-app = final.callPackage ../pkgs/tsm-app/package.nix {
     src = inputs.tsm-app;
     version = "1.1.15";
+  };
+  computer-use-linux = final.callPackage ../pkgs/computer-use-linux/package.nix {
+    src = inputs.computer-use-linux;
   };
 }
