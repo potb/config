@@ -10,3 +10,4 @@ modules/dev/herdr/tools/CONTRACT.md filter=git-crypt diff=git-crypt
 modules/dev/herdr/tools/scan-ship.py filter=git-crypt diff=git-crypt
 hosts/charon/modules/wifi-beacon-loss.md filter=git-crypt diff=git-crypt
 nixos/modules/wifi-beacon-loss.md filter=git-crypt diff=git-crypt
+modules/dev/herdr/tools/ai-spend.mjs filter=git-crypt diff=git-crypt
