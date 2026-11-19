@@ -922,11 +922,11 @@
       "locked": {
         "narHash": "sha256-zin6bBaXaaG97VatWQpp0+uGfMVkXG8ITUpNptXp/lw=",
         "type": "file",
-        "url": "https://registry.npmjs.org/@screenpipe/cli-linux-x64/latest"
+        "url": "https://registry.npmjs.org/@screenpipe/cli-linux-x64/0.4.58"
       },
       "original": {
         "type": "file",
-        "url": "https://registry.npmjs.org/@screenpipe/cli-linux-x64/latest"
+        "url": "https://registry.npmjs.org/@screenpipe/cli-linux-x64/0.4.58"
       }
     },
     "screenpipe-cli-darwin": {

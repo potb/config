@@ -105,7 +105,7 @@
     };
 
     screenpipe-cli = {
-      url = "file+https://registry.npmjs.org/@screenpipe/cli-linux-x64/latest";
+      url = "file+https://registry.npmjs.org/@screenpipe/cli-linux-x64/0.4.58";
       flake = false;
     };
 

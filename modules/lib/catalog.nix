@@ -35,13 +35,20 @@
 
     channels = {
       nixpkgs = let
-        google-chrome = pkgs.google-chrome.override {
-          commandLineArgs = [
-            "--disable-gpu-memory-buffer-video-frames"
-            "--disable-features=UseChromeOSDirectVideoDecoder"
-            "--enable-features=VaapiVideoDecodeLinuxGL"
-          ];
-        };
+        google-chrome =
+          (pkgs.google-chrome.override {
+            commandLineArgs = [
+              "--disable-gpu-memory-buffer-video-frames"
+              "--disable-features=UseChromeOSDirectVideoDecoder"
+              "--enable-features=VaapiVideoDecodeLinuxGL"
+            ];
+          }).overrideAttrs (old: {
+            postFixup =
+              (old.postFixup or "")
+              + lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+                wrapProgram $out/bin/google-chrome-stable --set-default ACCESSIBILITY_ENABLED 1
+              '';
+          });
       in {
         available = google-chrome.meta.available or true;
         home = {
