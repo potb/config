@@ -57,6 +57,15 @@ nix.
 `HERDR_CONFIG_PATH`, for example the store path of `herdr-config.toml` built
 from `home-manager.users.potb.xdg.configFile."herdr/config.toml".source`.
 
+## Skill
+
+The herdr package ships its agent skill at
+`share/skills/herdr/herdr/SKILL.md`. `modules/dev/herdr.nix` links that
+directory into both `~/.claude/skills/herdr` and
+`~/.config/opencode/skills/herdr`, so Claude Code and OpenCode can load it
+without an integration install step. The same package owns the skill text, so
+it moves with the herdr version.
+
 ## Desktop app (herdr-app)
 
 herdr-app, the Herdr desktop window, comes from `numtide/llm-agents.nix` and is
@@ -141,6 +150,14 @@ Linear API key that `tools/scan-ship.py` reads, is encrypted with sops in
 `.sops.yaml`). On charon, `hosts/charon/modules/herdr-secrets.nix` has
 sops-nix decrypt it at login into the user runtime directory and link it to the
 path the script already reads (`~/.config/herdr-app/data/linear/key`).
+
+The `claude` and `opencode` commands are wrappers that read the Vercel key into
+`AI_GATEWAY_API_KEY` when it is not already set, then start the agent. The
+agents, and the hooks and tools they run, reach the AI Gateway without a key
+file of their own, and the key stays out of the shell environment. The wrappers
+also set, as defaults the caller can override, the variables of
+`modules/agents/agent-env.json`, a JSON object of names and values kept under
+git-crypt because the names point at private work.
 
 Mods and tools do not name the owner's work either. The repository the ship
 board watches comes from `~/.config/herdr-app/data/ship-repo.json`
