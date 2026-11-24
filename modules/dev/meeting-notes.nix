@@ -3,6 +3,8 @@
   lib,
   ...
 }: let
+  whisperModels = ["large-v3" "large-v3-turbo"];
+  whisperDevices = ["vulkan" "cpu"];
   optionsModule = {
     lib,
     pkgs,
@@ -32,20 +34,114 @@
         default = "native";
       };
       model = lib.mkOption {
-        type = lib.types.enum ["large-v3" "large-v3-turbo"];
+        type = lib.types.enum whisperModels;
         default = "large-v3";
+      };
+      benchModels = lib.mkOption {
+        type = lib.types.listOf (lib.types.enum whisperModels);
+        default = [];
       };
       live = lib.mkOption {
         type = lib.types.bool;
         default = false;
       };
+      liveMode = lib.mkOption {
+        type = lib.types.enum ["thread" "worker"];
+        default = "thread";
+      };
+      liveDevice = lib.mkOption {
+        type = lib.types.enum whisperDevices;
+        default = "vulkan";
+      };
+      liveThreads = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 4;
+      };
+      asrDevice = lib.mkOption {
+        type = lib.types.enum whisperDevices;
+        default = "vulkan";
+      };
+      asrThreads = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 4;
+      };
+      micFloorDb = lib.mkOption {
+        type = lib.types.float;
+        default = -42.0;
+      };
       notesModel = lib.mkOption {
         type = lib.types.str;
         default = "claude-agent/sonnet";
       };
+      contextCommand = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+      };
       ocrLanguages = lib.mkOption {
         type = lib.types.listOf lib.types.str;
         default = ["eng" "fra"];
+      };
+      ocrEngine = lib.mkOption {
+        type = lib.types.enum ["tesseract" "rapidocr"];
+        default = "tesseract";
+      };
+      ocrThreads = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 4;
+      };
+      captureSeconds = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 300;
+      };
+      captureFormat = lib.mkOption {
+        type = lib.types.enum ["webp" "png"];
+        default = "webp";
+      };
+      ocrGate = lib.mkOption {
+        type = lib.types.enum ["off" "on"];
+        default = "off";
+      };
+      ocrGateSettings = {
+        edgeMin = lib.mkOption {
+          type = lib.types.float;
+          default = 0.085;
+        };
+        cueEdgeMin = lib.mkOption {
+          type = lib.types.float;
+          default = 0.05;
+        };
+        whiteMin = lib.mkOption {
+          type = lib.types.float;
+          default = 0.25;
+        };
+        cropTop = lib.mkOption {
+          type = lib.types.float;
+          default = 0.085;
+        };
+        cropBottom = lib.mkOption {
+          type = lib.types.float;
+          default = 0.915;
+        };
+        sampleSeconds = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = 30;
+        };
+        holdSeconds = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = 20;
+        };
+        shareLabel = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+        };
+        transcriptCue = lib.mkOption {
+          type = lib.types.nullOr lib.types.str;
+          default = null;
+        };
+      };
+      screenTerms = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
       };
       language = lib.mkOption {
         type = lib.types.str;
@@ -109,6 +205,8 @@ in {
     ...
   }: let
     cfg = osConfig.services.meeting-notes;
+    gate = cfg.ocrGateSettings;
+    workerMode = pkgs.stdenv.hostPlatform.isLinux && cfg.liveMode == "worker";
     homeDir = config.home.homeDirectory;
     dataDir = "${homeDir}/.local/share/meeting-notes";
     profileBin = "/etc/profiles/per-user/${config.home.username}/bin";
@@ -125,8 +223,11 @@ in {
     slackSecret = ../../secrets/meeting-notes.yaml;
     slackSops = pkgs.stdenv.hostPlatform.isLinux && cfg.slack.enable && builtins.pathExists slackSecret;
     slackTokenPath = "${homeDir}/.config/meeting-notes/slack-bot-token";
+    slackUserPath = "${homeDir}/.config/meeting-notes/slack-user-id";
+    slackChannelPath = "${homeDir}/.config/meeting-notes/slack-channel-id";
     privateSecret = ../../secrets/private.yaml;
     privateSops = pkgs.stdenv.hostPlatform.isLinux && cfg.privateData && builtins.pathExists privateSecret;
+    privateGlossary = cfg.privateData && cfg.glossaryRepo != "";
     privateFile = key: name: {
       sopsFile = privateSecret;
       inherit key;
@@ -138,10 +239,20 @@ in {
         MEETING_NOTES_MEETINGS_DIR = meetingsDir;
         MEETING_NOTES_BACKEND = cfg.backend;
         MEETING_NOTES_LIVE = flag cfg.live;
+        MEETING_NOTES_LIVE_MODE = cfg.liveMode;
+        MEETING_NOTES_LIVE_DEVICE = cfg.liveDevice;
+        MEETING_NOTES_LIVE_THREADS = toString cfg.liveThreads;
+        MEETING_NOTES_ASR_DEVICE = cfg.asrDevice;
+        MEETING_NOTES_ASR_THREADS = toString cfg.asrThreads;
+        MEETING_NOTES_MIC_FLOOR_DB = toString cfg.micFloorDb;
         MEETING_NOTES_LANGUAGE = cfg.language;
         MEETING_NOTES_OWNER = cfg.owner;
         MEETING_NOTES_WHISPER = whisper;
         MEETING_NOTES_MODEL = "${pkgs.meeting-notes-models.${cfg.model}}";
+        MEETING_NOTES_MODELS =
+          lib.concatMapStringsSep ","
+          (name: "${name}=${pkgs.meeting-notes-models.${name}}")
+          (lib.unique ([cfg.model] ++ cfg.benchModels));
         MEETING_NOTES_VAD_MODEL = "${pkgs.meeting-notes-models.silero-vad}";
         MEETING_NOTES_VAD_BIN = "${whisperPkg}/bin/whisper-vad-speech-segments";
         MEETING_NOTES_DIARIZATION = flag cfg.diarization.enable;
@@ -152,6 +263,20 @@ in {
         MEETING_NOTES_NOTES_MODEL = cfg.notesModel;
         MEETING_NOTES_TESSERACT = lib.getExe (pkgs.tesseract5.override {enableLanguages = cfg.ocrLanguages;});
         MEETING_NOTES_OCR_LANGUAGES = lib.concatStringsSep "+" cfg.ocrLanguages;
+        MEETING_NOTES_OCR_ENGINE = cfg.ocrEngine;
+        MEETING_NOTES_OCR_THREADS = toString cfg.ocrThreads;
+        MEETING_NOTES_CAPTURE_SECONDS = toString cfg.captureSeconds;
+        MEETING_NOTES_CAPTURE_FORMAT = cfg.captureFormat;
+        MEETING_NOTES_CWEBP = lib.getExe' pkgs.libwebp "cwebp";
+        MEETING_NOTES_OCR_GATE = cfg.ocrGate;
+        MEETING_NOTES_OCR_GATE_EDGE_MIN = toString gate.edgeMin;
+        MEETING_NOTES_OCR_GATE_CUE_EDGE_MIN = toString gate.cueEdgeMin;
+        MEETING_NOTES_OCR_GATE_WHITE_MIN = toString gate.whiteMin;
+        MEETING_NOTES_OCR_GATE_CROP_TOP = toString gate.cropTop;
+        MEETING_NOTES_OCR_GATE_CROP_BOTTOM = toString gate.cropBottom;
+        MEETING_NOTES_OCR_GATE_SAMPLE_SECONDS = toString gate.sampleSeconds;
+        MEETING_NOTES_OCR_GATE_HOLD_SECONDS = toString gate.holdSeconds;
+        MEETING_NOTES_SCREEN_TERMS = flag cfg.screenTerms;
         MEETING_NOTES_RETENTION_DAYS =
           if cfg.retentionDays == null
           then "never"
@@ -178,8 +303,22 @@ in {
         MEETING_NOTES_SPEAKER_MODEL = "${pkgs.meeting-notes-models.wespeaker-resnet34}";
         MEETING_NOTES_DIARIZATION_VAD_MODEL = "${pkgs.meeting-notes-models.silero-vad-onnx}";
       }
+      // lib.optionalAttrs (cfg.contextCommand != null) {
+        MEETING_NOTES_CONTEXT_COMMAND = cfg.contextCommand;
+      }
+      // lib.optionalAttrs (gate.shareLabel != null) {
+        MEETING_NOTES_OCR_GATE_SHARE_LABEL = gate.shareLabel;
+      }
+      // lib.optionalAttrs (gate.transcriptCue != null) {
+        MEETING_NOTES_OCR_GATE_TRANSCRIPT_CUE = gate.transcriptCue;
+      }
+      // lib.optionalAttrs (cfg.ocrEngine == "rapidocr") {
+        MEETING_NOTES_RAPIDOCR_PYTHON = "${pkgs.python3.withPackages (ps: [ps.rapidocr])}/bin/python3";
+      }
       // lib.optionalAttrs slackSops {
         MEETING_NOTES_SLACK_TOKEN_FILE = slackTokenPath;
+        MEETING_NOTES_SLACK_USER_FILE = slackUserPath;
+        MEETING_NOTES_SLACK_CHANNEL_FILE = slackChannelPath;
       }
       // lib.optionalAttrs (cfg.backend == "screenpipe") {
         MEETING_NOTES_SCREENPIPE = lib.getExe' pkgs.screenpipe "screenpipe";
@@ -230,6 +369,8 @@ in {
           ++ rules "deny" "read" [
             "*.png"
             "*.jpg"
+            "*.webp"
+            "*.ppm"
             "*.npz"
             "*.env"
             "*.env.*"
@@ -252,7 +393,44 @@ in {
             "pipe.md"
             "glossary.md"
             "company"
-          ];
+            "*transcript.txt"
+            "*meta.json"
+            "*context.md"
+          ]
+          ++ rules "deny" "shell" ["*--allow-sides*"];
+      };
+      agents.meeting-notes-context = {
+        description = "Builds the context brief of a meeting from the knowledge index";
+        mode = "primary";
+        permissions =
+          [(rule "deny" "*" "*")]
+          ++ rules "allow" "read" ["*"]
+          ++ rules "deny" "read" ["/*"]
+          ++ rules "allow" "read" [dataDir "${dataDir}/*" meetingsDir "${meetingsDir}/*"]
+          ++ [
+            (rule "allow" "glob" "*")
+            (rule "allow" "grep" "*")
+            (rule "allow" "external_directory" "${meetingsDir}/*")
+          ]
+          ++ lib.optionals (cfg.contextCommand != null) [
+            (rule "allow" "shell" cfg.contextCommand)
+            (rule "allow" "shell" "${cfg.contextCommand} *")
+          ]
+          ++ rules "allow" "edit" ["work/*/context.md" "${dataDir}/work/*/context.md"]
+          ++ rules "deny" "read" [
+            "*.png"
+            "*.jpg"
+            "*.webp"
+            "*.ppm"
+            "*.npz"
+            "*.env"
+            "*.env.*"
+            "voices"
+            "voices/*"
+            "*/voices"
+            "*/voices/*"
+          ]
+          ++ rules "deny" "shell" ["*;*" "*&&*" "*|*" "*>*" "*<*" "*`*" "*$(*"];
       };
     };
     searchIgnore = ''
@@ -263,12 +441,19 @@ in {
       *.npz
       *.png
       *.jpg
+      *.webp
+      *.ppm
     '';
   in {
     home.packages = [pkgs.meeting-notes];
 
     home.file = {
       ".local/share/meeting-notes/pipe.md" = lib.mkIf (!privateSops) {source = shared "pipe.md";};
+      ".local/share/meeting-notes/context.md".source = shared "context.md";
+      ".local/share/meeting-notes/glossary.md" = lib.mkIf privateGlossary {
+        source = config.lib.file.mkOutOfStoreSymlink "${homeDir}/${cfg.glossaryRepo}/pkgs/meeting-notes/glossary.md";
+        force = true;
+      };
       ".local/share/meeting-notes/opencode.json".source = pkgs.writeText "meeting-notes-opencode.json" (builtins.toJSON opencodeSettings);
       ".local/share/meeting-notes/.opencode/plugins/meeting-notes-guard.ts".source = shared "opencode-guard.ts";
       ".local/share/meeting-notes/.ignore".text = searchIgnore;
@@ -288,9 +473,18 @@ in {
           key = "slack-bot-token";
           path = slackTokenPath;
         };
+        meeting-notes-slack-user-id = {
+          sopsFile = slackSecret;
+          key = "slack-user-id";
+          path = slackUserPath;
+        };
+        meeting-notes-slack-channel-id = {
+          sopsFile = slackSecret;
+          key = "slack-channel-id";
+          path = slackChannelPath;
+        };
       })
       (lib.mkIf privateSops {
-        meeting-notes-glossary = privateFile "glossary" "glossary.md";
         meeting-notes-company = privateFile "company" "company";
         meeting-notes-pipe = privateFile "pipe" "pipe.md";
       })
@@ -307,6 +501,37 @@ in {
         Environment =
           lib.mapAttrsToList (name: value: "${name}=${value}") environment
           ++ ["PATH=${servicePath}"];
+        Restart = "always";
+        RestartSec = 10;
+        KillMode = "mixed";
+        KillSignal = "SIGTERM";
+        TimeoutStopSec = 30;
+      };
+      Install.WantedBy = ["graphical-session.target"];
+    };
+
+    linux.systemd.user.slices.meeting-notes-background = lib.mkIf workerMode {
+      Unit.Description = "Background work of meeting-notes, run only on idle CPU";
+      Slice = {
+        CPUWeight = "idle";
+        MemoryHigh = "4G";
+      };
+    };
+
+    linux.systemd.user.services.meeting-notes-worker = lib.mkIf workerMode {
+      Unit = {
+        Description = "Capture, OCR and live transcription queue of meeting-notes";
+        After = ["graphical-session.target" "meeting-notes.service"];
+        PartOf = ["graphical-session.target"];
+      };
+      Service = {
+        ExecStart = "${meetingNotes} worker";
+        Environment =
+          lib.mapAttrsToList (name: value: "${name}=${value}") environment
+          ++ ["PATH=${servicePath}"];
+        Slice = "meeting-notes-background.slice";
+        CPUWeight = "idle";
+        Nice = 19;
         Restart = "always";
         RestartSec = 10;
         KillMode = "mixed";

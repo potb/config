@@ -1,17 +1,33 @@
 import argparse
 import dataclasses
+import json
+import os
 import shutil
 import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
-from . import fillers, state
+from . import fillers, sides, state
 from .config import Config
 
 FILLERS_LOG = "fillers.json"
+TRANSCRIPT_MD = "transcript.md"
+REFUSED = 2
+
+
+class SidesRefused(Exception):
+    pass
 
 
 def _reason(text):
     return text.strip() or True
+
+
+def _forced(text):
+    if not text.strip():
+        raise argparse.ArgumentTypeError("--allow-sides needs a reason")
+    return text.strip()
 
 
 def _parser():
@@ -23,6 +39,7 @@ def _parser():
     parser.add_argument("--transcript")
     parser.add_argument("--sensitive", nargs="?", const=True, type=_reason, metavar="REASON")
     parser.add_argument("--skip", nargs="?", const=True, type=_reason, metavar="REASON")
+    parser.add_argument("--allow-sides", type=_forced, metavar="REASON")
     parser.add_argument("--dry-run", action="store_true")
     return parser
 
@@ -71,6 +88,73 @@ def _clean_transcript(cfg, mid, path):
         fillers.clean_file(path, cfg.meeting_dir(mid) / FILLERS_LOG)
     except Exception as error:
         print(f"{mid}: transcript kept verbatim, filler cleaning failed: {error}", file=sys.stderr)
+
+
+def _meta(cfg, mid):
+    try:
+        return json.loads((cfg.meeting_dir(mid) / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _has_mic(meta):
+    sources = meta.get("audio_sources")
+    return not isinstance(sources, dict) or sources.get("me") is not None
+
+
+def _record_sidelock(cfg, mid, entry):
+    path = cfg.meeting_dir(mid) / "meta.json"
+    meta = _meta(cfg, mid)
+    meta.setdefault("sidelock", []).append(entry)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(meta, indent=2, sort_keys=True, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _sidelock(cfg, args, mid, stage, transcript):
+    raw = cfg.meeting_dir(mid) / "transcript.txt"
+    if transcript is None or not raw.is_file() or not Path(transcript).is_file():
+        return
+    started = time.monotonic()
+    result = sides.check(
+        raw.read_text(encoding="utf-8"),
+        Path(transcript).read_text(encoding="utf-8"),
+        cfg.owner,
+        mic=_has_mic(_meta(cfg, mid)),
+    )
+    seconds = round(time.monotonic() - started, 3)
+    if result.errors and args.allow_sides:
+        outcome = "forced"
+    elif result.errors and cfg.sidelock == "warn":
+        outcome = "warned"
+    elif result.errors:
+        outcome = "refused"
+    else:
+        outcome = "passed"
+    if result.errors or result.warnings:
+        print(f"{mid}: me/others lock, {len(result.errors)} error(s), {len(result.warnings)} warning(s)", file=sys.stderr)
+        print(sides.report(result), file=sys.stderr)
+    entry = {
+        "stage": stage,
+        "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "outcome": outcome,
+        "seconds": seconds,
+        "errors": [finding.message for finding in result.errors],
+        "warnings": [finding.message for finding in result.warnings],
+    }
+    if outcome == "forced":
+        entry["reason"] = args.allow_sides
+        print(f"{mid}: me/others lock forced: {args.allow_sides}", file=sys.stderr)
+    if not args.dry_run:
+        _record_sidelock(cfg, mid, entry)
+    if outcome == "refused":
+        raise SidesRefused(
+            f"{mid}: refused, fix the attribution of these lines in {TRANSCRIPT_MD} and the notes, then run finish again"
+        )
+
+
+def _notes_transcript(args):
+    return Path(args.notes).parent / TRANSCRIPT_MD if args.notes else None
 
 
 def _info_thread(info):
@@ -138,6 +222,7 @@ def _slack_allowed(cfg, sensitive):
 def _stage_notes(cfg, args, st, mid, info, title, meeting):
     if info.get("status") in state.TERMINAL | state.RESUME_TRANSCRIPT:
         return f"{mid}: notes already {info['status']}"
+    _sidelock(cfg, args, mid, "notes", _notes_transcript(args))
     extra = {"dir": str(Path(args.notes).parent) if args.notes else None}
     if args.sensitive:
         extra["sensitive"] = args.sensitive
@@ -163,6 +248,7 @@ def _stage_transcript(cfg, args, st, mid, info, title, meeting):
     if status not in state.RESUME_TRANSCRIPT:
         raise SystemExit(f"{mid}: transcript stage needs notes_saved, found {status}")
     path = Path(args.transcript) if args.transcript else None
+    _sidelock(cfg, args, mid, "transcript", path)
     if not args.dry_run:
         path = _copy_transcript(cfg, args, info)
         _clean_transcript(cfg, mid, path)
@@ -182,6 +268,7 @@ def _stage_transcript(cfg, args, st, mid, info, title, meeting):
 def _whole(cfg, args, st, mid, info, title, meeting):
     if info.get("status") in state.TERMINAL:
         return f"{mid}: already {info['status']}"
+    _sidelock(cfg, args, mid, "whole", _notes_transcript(args))
     extra = {"dir": str(Path(args.notes).parent) if args.notes else None}
     if args.sensitive:
         extra["sensitive"] = args.sensitive
@@ -229,6 +316,9 @@ def main(argv=None, cfg=None):
                 if snapshot:
                     st["processed"][args.id] = snapshot
                 message = f"dry-run {message}"
+    except SidesRefused as error:
+        print(error, file=sys.stderr)
+        return REFUSED
     except SystemExit as error:
         print(error.code, file=sys.stderr)
         return 1

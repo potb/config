@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import os
@@ -11,40 +12,27 @@ from collections import namedtuple
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import chunks
+from . import chunks, filters, metrics, overlap, vad
 
 LOG = logging.getLogger(__name__)
-CACHE_VERSION = 2
+CACHE_VERSION = 3
+OVERLAP_CACHE_VERSION = 4
+LEGACY_CACHE_VERSION = 2
+PROMPT_HASH_CHARS = 12
+DEVICES = ("vulkan", "cpu")
+CPU_THREADS = 4
 SILENCE_MAX_DB = -50.0
 LOUD_MEAN_DB = -35.0
 MIN_WORDS = 6
 SLOW_SECONDS = 10.0
-VAD_THRESHOLD = "0.6"
 PROMPT_MAX_CHARS = 550
 TASKPOLICY = "/usr/sbin/taskpolicy"
-
-HALLUCINATIONS = frozenset(
-    {
-        "merci d'avoir regardé cette vidéo",
-        "merci d'avoir regardé la vidéo",
-        "merci d'avoir regardé",
-        "sous-titrage st' 501",
-        "sous-titrage société radio-canada",
-        "thanks for watching",
-        "thank you for watching",
-        "...",
-    }
-)
-HALLUCINATION_MARKERS = ("amara.org", "bit.ly")
-HALLUCINATION_PHRASES = ("follow me", "sous-titrage", "réalisé par")
-PHRASE_MAX_WORDS = 15
 
 _WARNED = set()
 LiveResult = namedtuple("LiveResult", "done slow")
 Span = namedtuple("Span", "chunk offset following end words", defaults=(None, ()))
 _VOLUME_RE = re.compile(r"(mean|max)_volume:\s*(-?\d+(?:\.\d+)?|-inf)\s*dB")
 _VAD_RE = re.compile(r"Detected\s+(\d+)\s+speech segments")
-_EDGE_RE = re.compile(r"^[\W_]+|[\W_]+$")
 
 
 class AsrError(RuntimeError):
@@ -74,7 +62,7 @@ def glossary_terms(path):
     return terms
 
 
-def asr_prompt(cfg):
+def asr_prompt(cfg, limit=PROMPT_MAX_CHARS):
     terms = glossary_terms(cfg.glossary)
     if not terms:
         return ""
@@ -89,7 +77,7 @@ def asr_prompt(cfg):
     for term in terms:
         if term in (company, cfg.owner):
             continue
-        if len(head) + len(", ".join([*kept, term])) + len(tail) > PROMPT_MAX_CHARS:
+        if len(head) + len(", ".join([*kept, term])) + len(tail) > limit:
             break
         kept.append(term)
     return f"{head}{', '.join(kept)}{tail}"
@@ -117,17 +105,26 @@ def prefilter(cfg, src, wav, run=default_run, prefix=()):
         raise AsrError(f"ffmpeg prefilter failed: {result.stderr}")
 
 
-def whisper_argv(cfg, wav, prefix, prompt, language):
+def device_argv(device, threads):
+    if device not in DEVICES:
+        raise ValueError(f"whisper device must be one of {DEVICES}, got {device!r}")
+    if device == "cpu":
+        return ["-ng", "-t", str(threads or CPU_THREADS)]
+    return []
+
+
+def whisper_argv(cfg, wav, prefix, prompt, language, device="vulkan", threads=None):
     return [
         cfg.whisper, "-m", str(cfg.model), "-f", str(wav),
-        "--vad", "--vad-model", str(cfg.vad_model), "-vt", VAD_THRESHOLD,
+        "--vad", "--vad-model", str(cfg.vad_model), *vad.argv(cfg),
         "--suppress-nst", "-bs", "8", "-bo", "5", "-l", language,
         "--prompt", prompt, "-oj", "-ojf", "-of", str(prefix), "-np",
+        *device_argv(device, threads),
     ]
 
 
 def vad_argv(cfg, wav):
-    return [str(cfg.vad_bin), "-vm", str(cfg.vad_model), "-vt", VAD_THRESHOLD, "-np", "-f", str(wav)]
+    return [str(cfg.vad_bin), "-vm", str(cfg.vad_model), *vad.argv(cfg), "-np", "-f", str(wav)]
 
 
 def vad_available(cfg, which=shutil.which):
@@ -158,18 +155,39 @@ def volume_levels(cfg, path, run, prefix=()):
     return levels.get("mean", float("-inf")), levels.get("max", float("-inf"))
 
 
-def cache_path(cfg, path):
-    model = Path(cfg.model).name if cfg.model else "none"
-    return Path(cfg.cache_dir) / f"{Path(path).name}.{model}.v{CACHE_VERSION}.json"
+def prompt_tag(prompt):
+    return "p" + hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:PROMPT_HASH_CHARS]
 
 
-def cached(cfg, path):
-    return cache_path(cfg, path).is_file()
+def _model_name(cfg):
+    return Path(cfg.model).name if cfg.model else "none"
 
 
-def _read_cache(cfg, path):
+def cache_path(cfg, path, prompt, window=None):
+    seam = overlap.tag(window)
+    version = f"v{CACHE_VERSION}" if seam is None else f"v{OVERLAP_CACHE_VERSION}"
+    parts = [Path(path).name, _model_name(cfg), version, vad.tag(cfg), *([seam] if seam else []), prompt_tag(prompt)]
+    return Path(cfg.cache_dir) / f"{'.'.join(parts)}.json"
+
+
+def legacy_cache_path(cfg, path):
+    return Path(cfg.cache_dir) / f"{Path(path).name}.{_model_name(cfg)}.v{LEGACY_CACHE_VERSION}.json"
+
+
+def _cache_candidates(cfg, path, prompt, window=None):
+    yield cache_path(cfg, path, prompt, window)
+    if not overlap.spliced(window) and vad.historical(cfg):
+        yield legacy_cache_path(cfg, path)
+
+
+def cached(cfg, path, prompt, now=None):
+    window = overlap.window(cfg, path, now)
+    return any(candidate.is_file() for candidate in _cache_candidates(cfg, path, prompt, window))
+
+
+def _load_cache(target):
     try:
-        data = json.loads(cache_path(cfg, path).read_text(encoding="utf-8"))
+        data = json.loads(target.read_text(encoding="utf-8"))
         return [
             [float(begin), float(end), str(text), [[float(a), float(b), str(w)] for a, b, w in words]]
             for begin, end, text, words in data["segments"]
@@ -178,31 +196,31 @@ def _read_cache(cfg, path):
         return None
 
 
-def _write_cache(cfg, path, segments):
-    target = cache_path(cfg, path)
+def _read_cache(cfg, path, prompt, window=None):
+    for candidate in _cache_candidates(cfg, path, prompt, window):
+        hit = _load_cache(candidate)
+        if hit is not None:
+            return hit
+    return None
+
+
+def _write_cache(cfg, path, prompt, segments, window=None, overhang=None):
+    target = cache_path(cfg, path, prompt, window)
     target.parent.mkdir(parents=True, exist_ok=True)
+    body = {"segments": segments}
+    if overlap.spliced(window):
+        body["before"], body["after"] = overhang or ([], [])
     handle, tmp = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as out:
-            out.write(json.dumps({"segments": segments}, ensure_ascii=False))
+            out.write(json.dumps(body, ensure_ascii=False))
         os.replace(tmp, target)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
 
 
-def _normalize(text):
-    return " ".join(_EDGE_RE.sub("", text.strip().lower()).split())
-
-
-def _is_hallucination(text):
-    lowered = text.strip().lower()
-    norm = _normalize(text)
-    if norm in HALLUCINATIONS or lowered in HALLUCINATIONS:
-        return True
-    if any(marker in lowered for marker in HALLUCINATION_MARKERS):
-        return True
-    return len(norm.split()) <= PHRASE_MAX_WORDS and any(phrase in norm for phrase in HALLUCINATION_PHRASES)
+_is_hallucination = filters.is_hallucination
 
 
 def _words(tokens, start, stop):
@@ -256,24 +274,59 @@ def _word_count(segments):
 
 
 def _retry_wins(first, retry):
-    before, after = _word_count(first), _word_count(retry)
+    before, after = _word_count(filters.kept(first)), _word_count(filters.kept(retry))
     return after > before and after >= 2 * before
 
 
-def _decode(cfg, wav, workdir, prompt, tag, run, prefix):
+def _decode(cfg, wav, workdir, prompt, tag, run, prefix, device, threads):
     out = str(Path(workdir) / tag)
-    argv = [*prefix, *whisper_argv(cfg, wav, out, prompt, cfg.language)]
+    argv = [*prefix, *whisper_argv(cfg, wav, out, prompt, cfg.language, device, threads)]
     result = run(argv)
     if result.returncode != 0:
         raise AsrError(f"whisper failed: {result.stderr}")
     return _parse_whisper(out)
 
 
-def transcribe_chunk(cfg, path, side, prompt, run=default_run, low=False, timer=time.monotonic):
-    hit = _read_cache(cfg, path)
+def _neighbour_audio(cfg, neighbour, target, run, prefix, path):
+    if neighbour is None:
+        return None
+    try:
+        prefilter(cfg, neighbour, target, run, prefix)
+    except AsrError as error:
+        LOG.warning("%s decoded without its neighbour %s: %s", Path(path).name, neighbour.name, error)
+        return None
+    return target
+
+
+def _window_audio(cfg, path, wav, window, workdir, run, prefix):
+    if not overlap.spliced(window):
+        return wav, None
+    before = _neighbour_audio(cfg, window.before, Path(workdir) / "before.wav", run, prefix, path)
+    after = _neighbour_audio(cfg, window.after, Path(workdir) / "after.wav", run, prefix, path)
+    if before is None and after is None:
+        return wav, None
+    joined = Path(workdir) / "window.wav"
+    try:
+        seam = overlap.splice(wav, before, after, joined, window.seconds)
+    except overlap.SpliceError as error:
+        raise AsrError(str(error)) from None
+    return joined, seam
+
+
+def resolve_prompt(prompt, path, t0, side):
+    return prompt(path, t0, side) if callable(prompt) else prompt
+
+
+def _chunk_t0(path):
+    parsed = chunks.parse(Path(path).name)
+    return parsed[2] if parsed else None
+
+
+def _transcribe(cfg, path, prompt, run, low, device, threads, now=None):
+    window = overlap.window(cfg, path, now)
+    hit = _read_cache(cfg, path, prompt, window)
     if hit is not None:
-        return hit, 0.0
-    started = timer()
+        return hit, "cached"
     prefix = low_priority(cfg, []) if low else []
     mean, peak = volume_levels(cfg, path, run, prefix)
     use_vad = vad_available(cfg)
@@ -282,24 +335,71 @@ def transcribe_chunk(cfg, path, side, prompt, run=default_run, low=False, timer=
             _WARNED.add(cfg.vad_bin)
             LOG.warning("%s not found, falling back to the -50 dB volume threshold", cfg.vad_bin)
         if peak < SILENCE_MAX_DB:
-            _write_cache(cfg, path, [])
-            return [], timer() - started
+            _write_cache(cfg, path, prompt, [], window)
+            return [], "empty"
     with tempfile.TemporaryDirectory(prefix="asr-") as workdir:
         wav = Path(workdir) / "chunk.wav"
         prefilter(cfg, path, wav, run, prefix)
         if use_vad and speech_segments(cfg, wav, run, prefix) == 0:
-            _write_cache(cfg, path, [])
-            return [], timer() - started
-        segments = _decode(cfg, wav, workdir, prompt, "first", run, prefix)
-        if _word_count(segments) < MIN_WORDS and (use_vad or mean > LOUD_MEAN_DB):
-            retry = _decode(cfg, wav, workdir, "", "retry", run, prefix)
+            _write_cache(cfg, path, prompt, [], window)
+            return [], "empty"
+        audio, seam = _window_audio(cfg, path, wav, window, workdir, run, prefix)
+        decoded = _decode(cfg, audio, workdir, prompt, "first", run, prefix, device, threads)
+        segments = overlap.stitch(decoded, seam)
+        if _word_count(filters.kept(segments)) < MIN_WORDS and (use_vad or mean > LOUD_MEAN_DB):
+            again = _decode(cfg, audio, workdir, "", "retry", run, prefix, device, threads)
+            retry = overlap.stitch(again, seam)
             if _retry_wins(segments, retry):
-                segments = retry
-    _write_cache(cfg, path, segments)
-    return segments, timer() - started
+                decoded, segments = again, retry
+    _write_cache(cfg, path, prompt, segments, window, overlap.overhang(decoded, seam))
+    return segments, "ok"
 
 
-def live_pass(cfg, start, prompt, should_stop, run=default_run, clock=None):
+def _utcnow():
+    return datetime.now(timezone.utc)
+
+
+def _record(cfg, mid, path, side, t0, device, threads, started_at, seconds, outcome, clock=_utcnow):
+    if mid is None:
+        return
+    done_at = clock()
+    queued_at = t0 + timedelta(seconds=chunks.CHUNK_SECONDS) if t0 else None
+    metrics.record(
+        cfg,
+        mid,
+        kind="asr",
+        item=Path(path).name,
+        side=side,
+        device=device,
+        threads=(threads or CPU_THREADS) if device == "cpu" else None,
+        queued_at=queued_at,
+        started_at=started_at,
+        done_at=done_at,
+        seconds=seconds,
+        lag_s=(done_at - queued_at).total_seconds() if queued_at else None,
+        outcome=outcome,
+    )
+
+
+def transcribe_chunk(
+    cfg, path, side, prompt, run=default_run, low=False, timer=time.monotonic,
+    device="vulkan", threads=None, mid=None, clock=_utcnow, now=None,
+):
+    t0 = _chunk_t0(path)
+    text = resolve_prompt(prompt, Path(path), t0, side)
+    started_at = clock()
+    started = timer()
+    try:
+        segments, outcome = _transcribe(cfg, path, text, run, low, device, threads, now)
+    except AsrError:
+        _record(cfg, mid, path, side, t0, device, threads, started_at, timer() - started, "failed", clock)
+        raise
+    elapsed = 0.0 if outcome == "cached" else timer() - started
+    _record(cfg, mid, path, side, t0, device, threads, started_at, elapsed, outcome, clock)
+    return segments, elapsed
+
+
+def live_pass(cfg, start, prompt, should_stop, run=default_run, clock=None, mid=None):
     clock = clock or (lambda: datetime.now(timezone.utc))
     now = clock()
     done = 0
@@ -310,11 +410,17 @@ def live_pass(cfg, start, prompt, should_stop, run=default_run, clock=None):
         _, side, t0 = parsed
         if should_stop():
             break
-        if not chunks.is_complete(t0, path, now) or cached(cfg, path):
+        if not chunks.is_complete(t0, path, now) or not overlap.settled(cfg, path, t0, now):
+            continue
+        text = resolve_prompt(prompt, path, t0, side)
+        if cached(cfg, path, text, now):
             continue
         before = clock()
         try:
-            transcribe_chunk(cfg, path, side, prompt, run, low=True)
+            transcribe_chunk(
+                cfg, path, side, text, run, low=True,
+                device=cfg.live_device, threads=cfg.live_threads, mid=mid, now=now,
+            )
         except AsrError:
             continue
         done += 1
@@ -329,25 +435,76 @@ def available(cfg, which=shutil.which):
     return all(p is not None and Path(p).is_file() for p in (cfg.model, cfg.vad_model))
 
 
-def transcribe(cfg, start, end, prompt, run=default_run, available=available, floor=None, skipped=None, spans=None):
+def _plain_words(raw):
+    return [[float(begin), float(end), str(word)] for begin, end, word in raw]
+
+
+def overhang(cfg, path, prompt, window):
+    if not overlap.spliced(window):
+        return [], []
+    try:
+        data = json.loads(cache_path(cfg, path, prompt, window).read_text(encoding="utf-8"))
+        return _plain_words(data.get("before", [])), _plain_words(data.get("after", []))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return [], []
+
+
+def seamed(cfg, path, t0, prompt, segments, done):
+    window = overlap.window(cfg, path)
+    before, after = overhang(cfg, path, prompt, window)
+    previous = done.get(window.before.name) if window.before is not None else None
+    if previous is not None:
+        earlier, spilled, start = previous
+        offset = (t0 - start).total_seconds()
+        segments = overlap.merge(earlier, spilled, before, segments, offset, window.seconds)
+    done[Path(path).name] = (segments, after, t0)
+    return segments
+
+
+def rejected_rows(t0, side, segments, kept):
+    survivors = {id(segment) for segment in kept}
+    return [
+        {
+            "at": (t0 + timedelta(seconds=segment[0])).astimezone().strftime("%H:%M:%S"),
+            "side": side,
+            "text": segment[2],
+            "reason": filters.reason(segment) or "filtered",
+        }
+        for segment in segments
+        if id(segment) not in survivors
+    ]
+
+
+def transcribe(
+    cfg, start, end, prompt, run=default_run, available=available, floor=None, skipped=None, spans=None, mid=None,
+    rejected=None,
+):
     if not available(cfg):
         return None
     paths = chunks.meeting_chunks(cfg.audio_dir, start, end, floor=floor)
     if not paths:
         return None
-    rows = []
+    rows, done = [], {}
     for path in paths:
         parsed = chunks.parse(path.name)
         if not parsed:
             continue
         _, side, t0 = parsed
+        text = resolve_prompt(prompt, path, t0, side)
         try:
-            segments, _ = transcribe_chunk(cfg, path, side, prompt, run)
+            segments, _ = transcribe_chunk(
+                cfg, path, side, text, run, device=cfg.asr_device, threads=cfg.asr_threads, mid=mid,
+            )
         except UnreadableChunk as error:
             LOG.warning("skipping unreadable chunk %s: %s", path.name, error)
             if skipped is not None:
                 skipped.append(path.name)
             continue
+        segments = seamed(cfg, path, t0, text, segments, done)
+        kept = filters.segments(cfg, path, side, segments)
+        if rejected is not None and kept is not segments:
+            rejected.extend(rejected_rows(t0, side, segments, kept))
+        segments = kept
         for index, (begin, end, text, words) in enumerate(segments):
             following = segments[index + 1][0] if index + 1 < len(segments) else None
             span = Span(path.name, begin, following, end, tuple(tuple(word) for word in words))

@@ -40,6 +40,4 @@ docs/*
 
 __pycache__/
 
-/pkgs/meeting-notes/glossary.md
-
 /private/

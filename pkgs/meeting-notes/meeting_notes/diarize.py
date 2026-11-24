@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import chunks, state
+from .contracts import WEAK
 from . import voices as voices_module
 
 LOG = logging.getLogger(__name__)
@@ -34,6 +35,7 @@ MIN_TURN = 0.3
 NEAR_TURN = 1.0
 ISLAND_WORDS = 2
 KEEP_TURN = 1.0
+SHORT_TURN = 1.5
 SNAP_WINDOW = 0.5
 SENTENCE_END = ".?!\u2026"
 CLAUSE_END = ",;:"
@@ -382,7 +384,41 @@ def diarize_audio(audio, probs, embed, prints=(), min_speech=MIN_SPEECH_SECONDS)
         "windows": np.array(spans, dtype=np.float32).reshape(-1, 2),
         "labels": window_labels,
     }
-    return summary, arrays
+    return add_margins(summary, arrays), arrays
+
+
+def turn_margins(turns, spans, embeddings, labels, count):
+    import numpy as np
+
+    spans = np.asarray(spans, dtype=np.float64).reshape(-1, 2)
+    labels = np.asarray(labels)
+    if count < 2 or not len(spans):
+        return [None] * len(turns)
+    centroids = _normalise(np.stack([
+        embeddings[labels == c].mean(0) if np.any(labels == c) else np.zeros(embeddings.shape[1]) for c in range(count)
+    ]))
+    sims = embeddings @ centroids.T
+    middles = spans.mean(1)
+    found = []
+    for begin, end, label in turns:
+        inside = (middles >= begin) & (middles <= end)
+        if not inside.any():
+            inside = (spans[:, 0] < end) & (spans[:, 1] > begin)
+        if not inside.any():
+            found.append(None)
+            continue
+        mean = sims[inside].mean(0)
+        found.append(round(float(mean[label] - np.delete(mean, label).max()), 3))
+    return found
+
+
+def add_margins(data, arrays):
+    clusters = data.get("clusters", [])
+    turns = [(turn[0], turn[1], index) for index, item in enumerate(clusters) for turn in item["turns"]]
+    margins = iter(turn_margins(turns, arrays["windows"], arrays["embeddings"], arrays["labels"], len(clusters)))
+    for item in clusters:
+        item["turns"] = [[turn[0], turn[1], next(margins)] for turn in item["turns"]]
+    return data
 
 
 def _write_json(path, data):
@@ -437,8 +473,8 @@ def overlap_label(begin, end, clusters):
     best, best_overlap = None, 0.0
     for item in clusters:
         covered = 0.0
-        for turn_begin, turn_end in item["turns"]:
-            covered += max(0.0, min(end, turn_end) - max(begin, turn_begin))
+        for turn in item["turns"]:
+            covered += max(0.0, min(end, turn[1]) - max(begin, turn[0]))
         if covered > best_overlap:
             best, best_overlap = item, covered
     if best is None:
@@ -468,9 +504,16 @@ def turn_list(data):
     found = []
     for item in data.get("clusters", []):
         name = item.get("name") or item["id"]
-        for begin, end in item["turns"]:
-            found.append((float(begin), float(end), name))
-    return sorted(found)
+        for turn in item["turns"]:
+            margin = turn[2] if len(turn) > 2 and turn[2] is not None else None
+            found.append((float(turn[0]), float(turn[1]), name, None if margin is None else float(margin)))
+    return sorted(found, key=lambda turn: turn[:3])
+
+
+def weak_turn(turn, threshold):
+    if turn is None or threshold is None or turn[3] is None:
+        return False
+    return turn[3] < threshold or turn[1] - turn[0] < SHORT_TURN
 
 
 def track_time(piece, seconds):
@@ -568,7 +611,7 @@ def snap(words, labels, window=SNAP_WINDOW):
     return labels
 
 
-def word_labels(words, turns):
+def word_labels(words, turns, weak_margin=None):
     starts = [turn[0] for turn in turns]
     found = [word_turn(turns, starts, begin, end) for begin, end, _ in words]
     labels = [turn[2] if turn else None for turn in found]
@@ -578,14 +621,26 @@ def word_labels(words, turns):
     for index in range(len(labels) - 2, -1, -1):
         if labels[index] is None:
             labels[index] = labels[index + 1]
-    return smooth(snap(words, smooth(labels, found)), found)
+    labels = smooth(snap(words, smooth(labels, found)), found)
+    return [
+        label + WEAK if label and turn and turn[2] == label and weak_turn(turn, weak_margin) else label
+        for label, turn in zip(labels, found)
+    ]
 
 
-def _side(label):
-    return f"{OTHERS}:{label}" if label else OTHERS
+def _side(label, weak=False):
+    if not label:
+        return OTHERS
+    return f"{OTHERS}:{label}{WEAK if weak else ''}"
 
 
-def split_lines(lines, spans, data):
+def _base(label):
+    if label and label.endswith(WEAK):
+        return label[: -len(WEAK)], True
+    return label, False
+
+
+def split_lines(lines, spans, data, weak_margin=None):
     pieces = {item["name"]: item for item in data.get("chunks", [])}
     turns = turn_list(data)
     fallback = labels_for(lines, spans, data)
@@ -603,25 +658,34 @@ def split_lines(lines, spans, data):
                 owners.append(index)
                 local.append((begin, text))
                 words.append((track_time(piece, begin), track_time(piece, end), text))
-        labels = word_labels(words, turns)
+        labels = word_labels(words, turns, weak_margin)
         for owner, (begin, text), label in zip(owners, local, labels):
+            label, weak = _base(label)
             groups = parts.setdefault(owner, [])
             if groups and groups[-1][0] == label:
                 groups[-1][2].append(text)
+                groups[-1][3] += weak
             else:
-                groups.append([label, begin, [text]])
+                groups.append([label, begin, [text], int(weak)])
     result = []
     for index, (line, label) in enumerate(zip(lines, fallback)):
         groups = parts.get(index)
         if not groups:
             result.append((line[0], label, line[2]))
         elif len(groups) == 1:
-            result.append((line[0], _side(groups[0][0]), line[2]))
+            name, _, texts, weak = groups[0]
+            result.append((line[0], _side(name, 2 * weak >= len(texts)), line[2]))
         else:
-            for name, begin, texts in groups:
+            for name, begin, texts, weak in groups:
                 when = line[0] + timedelta(seconds=begin - spans[index].offset)
-                result.append((when, _side(name), " ".join(texts)))
+                result.append((when, _side(name, 2 * weak >= len(texts)), " ".join(texts)))
     return sorted(result, key=lambda row: row[0])
+
+
+def weak_share(lines):
+    others = [line for line in lines if line[1].startswith(OTHERS)]
+    weak = sum(1 for line in others if line[1].endswith(WEAK))
+    return weak, len(others)
 
 
 def thread_env(cfg, environ=None):
@@ -686,13 +750,17 @@ def relabel(cfg, mid, lines, spans, runner=subprocess.run, self_cmd=None, low_pr
             _write_json(target, {"meeting": mid, "status": status, "reason": reason})
         return lines, {"status": status, "reason": reason}
     try:
-        relabelled = split_lines(lines, spans, data)
-    except (KeyError, TypeError, ValueError) as error:
+        relabelled = split_lines(lines, spans, data, cfg.diarization_weak_margin)
+    except (KeyError, TypeError, ValueError, IndexError) as error:
         reason = f"speakers.json malformed: {error}"
         LOG.warning("diarization of %s failed, keeping plain others: %s", mid, reason)
         return lines, {"status": "failed", "reason": reason}
     named = sorted({c["name"] for c in data["clusters"] if c.get("name")})
-    return relabelled, {"status": "ok", "speakers": len(data["clusters"]), "named": named}
+    info = {"status": "ok", "speakers": len(data["clusters"]), "named": named}
+    if cfg.diarization_weak_margin is not None:
+        weak, others = weak_share(relabelled)
+        info.update(weak_margin=cfg.diarization_weak_margin, weak_lines=weak, others_lines=others)
+    return relabelled, info
 
 
 def main(cfg, mid, out=None):

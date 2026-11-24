@@ -12,11 +12,15 @@ from pathlib import Path
 from . import asr as asr_module
 from . import chunks, state
 from . import cleanup as cleanup_module
+from . import context as context_module
 from . import diarize as diarize_module
 from . import glossary as glossary_module
 from . import notify as notify_module
 from . import opencode
 from . import pending as pending_module
+from . import prompt as notes_prompt
+from . import prompts
+from . import worker as worker_module
 
 LOG = logging.getLogger(__name__)
 
@@ -36,42 +40,17 @@ MAX_ATTEMPTS = 3
 NOTES_BATCH = 3
 SIDES = ("me", "others")
 NOTIFY_TITLE = "meeting-notes"
-
-SLACK_SENTENCE = {
-    False: (
-        "Slack is disabled: do not send, post or share anything, anywhere. Save the notes and "
-        "the transcript locally through meeting-notes finish only."
-    ),
-    True: (
-        "meeting-notes finish does all the posting: you must never post, send or share "
-        "anything itself, anywhere, and never call Slack or any other service. Save the notes "
-        "and the transcript through meeting-notes finish only."
-    ),
-}
-
-PROMPT = """You process the meetings recorded for OWNER. In every transcript the microphone \
-side, 'me', is OWNER; 'others' is the system audio, the other participants.
-
-Follow pipe.md in the current directory step by step, and use glossary.md in the current \
-directory for names, products and terms. The watcher has already fetched each pending \
-meeting into work/<id>/: never fetch or transcribe yourself. To name the participants, \
-use meta.json and screen.txt, which holds the OCR text of the captures in \
-work/<id>/screens/*.png. Never open the captures themselves: the OCR text is the only \
-screen input. In transcript.txt an 'others:<Name>' label comes from a voice print the owner \
-confirmed and is reliable; 'others:S1', 'others:S2'... are distinct unknown voices, so give \
-each S label one name from meta.json, screen.txt and the content, keep it the same through \
-the meeting, and add '(?)' only when truly unsure. A short interjection can carry the wrong \
-label.
-
-The shell runs only `meeting-notes pending` and `meeting-notes finish ...`, each as a \
-command of its own: any other command, and any chained command (`;`, `&&`, `|`), is \
-refused. Use the read, glob and grep tools for files.
-
-SLACK_RULE Never read, print or source .env or any other credentials file."""
+LIVE_ACTIVE = ("running", "worker")
 
 
-def prompt(cfg):
-    return PROMPT.replace("SLACK_RULE", SLACK_SENTENCE[bool(cfg.slack)]).replace("OWNER", cfg.owner)
+def prompt(cfg, context_ids=()):
+    return notes_prompt.render(cfg, context_ids)
+
+
+def live_state(cfg):
+    if not cfg.live:
+        return "off"
+    return "worker" if cfg.live_mode == "worker" else "running"
 
 
 def poll_seconds(cfg):
@@ -170,7 +149,8 @@ class Live:
         if self.stopped.is_set():
             return
         w = self.watcher
-        result = w.asr.live_pass(w.cfg, self.start, w.asr.asr_prompt(w.cfg), self.stopped.is_set, clock=w.clock)
+        prompt = prompts.chunk_prompt(w.cfg, w.asr.asr_prompt(w.cfg), self.mid)
+        result = w.asr.live_pass(w.cfg, self.start, prompt, self.stopped.is_set, clock=w.clock, mid=self.mid)
         if result.slow:
             self.slow_streak += 1
         elif result.done:
@@ -263,7 +243,7 @@ class Watcher:
             for mid in stale:
                 start = _moment(st["meetings"][mid]["start"], now)
                 state.end_meeting(st, mid, self._last_audio(start, now))
-                if st["meetings"][mid].get("live") == "running":
+                if st["meetings"][mid].get("live") in LIVE_ACTIVE:
                     st["meetings"][mid]["live"] = "done"
         for mid in stale:
             LOG.warning("closed stale meeting %s", mid)
@@ -312,7 +292,10 @@ class Watcher:
         at = _moment(getattr(event, "at", None) or getattr(event, "start", None), now)
         source = "manual" if self.manual_pending else "auto"
         self.manual_pending = False
-        extra = {"live": "running" if self.cfg.live else "off"}
+        extra = {"live": live_state(self.cfg)}
+        window = worker_module.window_record(getattr(event, "window", None))
+        if window is not None:
+            extra["window"] = window
         screenpipe_id = getattr(event, "screenpipe_id", None)
         if screenpipe_id is not None:
             extra["screenpipe_id"] = screenpipe_id
@@ -326,7 +309,7 @@ class Watcher:
         self.current = mid
         self.audio_since = now
         self.audio_alert = False
-        if self.cfg.live:
+        if extra["live"] == "running":
             self._start_live(mid, at, now)
 
     def _end(self, event, now):
@@ -340,7 +323,7 @@ class Watcher:
         self._stop_live()
         with state.locked(self.cfg.state_path) as st:
             state.end_meeting(st, mid, at)
-            if st["meetings"][mid].get("live") == "running":
+            if st["meetings"][mid].get("live") in LIVE_ACTIVE:
                 st["meetings"][mid]["live"] = "done"
         LOG.info("meeting %s ended", mid)
         self.current = None
@@ -438,7 +421,11 @@ class Watcher:
                 ready.append(mid)
             if not ready:
                 return False
-            result = self.run_notes(now)
+            deadline = self.clock() + timedelta(seconds=context_module.TIMEOUT)
+            for mid in ready[:NOTES_BATCH]:
+                self._context(mid, now, deadline)
+            with_context = [mid for mid in ready[:NOTES_BATCH] if context_module.exists(self.cfg, mid)]
+            result = self.run_notes(now, with_context)
             with state.locked(self.cfg.state_path) as st:
                 unfinished = [
                     mid
@@ -488,8 +475,48 @@ class Watcher:
             LOG.warning("fetch %s exited %s, see %s", mid, result.returncode, log)
         return result
 
-    def run_notes(self, now):
+    def run_notes(self, now, context_ids=()):
         name = opencode.run_name(stamp(now), self.ident())
+        return self._opencode(name, prompt(self.cfg, tuple(context_ids)), opencode.AGENT, NOTES_TIMEOUT)
+
+    def run_context(self, mid, now, timeout=context_module.TIMEOUT):
+        name = f"{opencode.run_name(stamp(now), self.ident())}-context-{mid}"
+        text = context_module.render(self.cfg, mid)
+        return self._opencode(name, text, context_module.AGENT, timeout)
+
+    def _context(self, mid, now, deadline):
+        if not context_module.configured(self.cfg):
+            LOG.info("no context command configured, notes of %s go on without context", mid)
+            return
+        if context_module.interrupted(self.cfg, mid):
+            LOG.warning("context run of %s was interrupted, discarding its partial context.md", mid)
+            context_module.discard(self.cfg, mid)
+        if context_module.exists(self.cfg, mid):
+            return
+        if context_module.failed(self.cfg, mid):
+            LOG.info("context of %s already failed, notes go on without context", mid)
+            return
+        remaining = int((deadline - self.clock()).total_seconds())
+        if remaining <= 0:
+            LOG.warning("context budget spent, notes of %s go on without context", mid)
+            return
+        context_module.begin(self.cfg, mid)
+        try:
+            result = self.run_context(mid, now, min(context_module.TIMEOUT, remaining))
+        except Exception:
+            LOG.exception("context run of %s failed, notes go on without context", mid)
+            context_module.finish(self.cfg, mid)
+            context_module.mark_failed(self.cfg, mid)
+            return
+        context_module.finish(self.cfg, mid)
+        if result.returncode:
+            LOG.warning("context run of %s exited %s, notes go on without context", mid, result.returncode)
+            context_module.mark_failed(self.cfg, mid)
+        elif not context_module.exists(self.cfg, mid):
+            LOG.warning("context run of %s wrote no context.md, notes go on without context", mid)
+            context_module.mark_failed(self.cfg, mid)
+
+    def _opencode(self, name, text, agent, timeout):
         runs = self.cfg.runs_dir
         log = runs / f"{name}.log"
         raw = runs / f"{name}.jsonl"
@@ -501,9 +528,9 @@ class Watcher:
         raw.unlink(missing_ok=True)
         try:
             result = self.run(
-                opencode.run_argv(self.cfg, title, prompt(self.cfg)),
+                opencode.run_argv(self.cfg, title, text, agent),
                 cwd=self.cfg.data_dir,
-                timeout=NOTES_TIMEOUT,
+                timeout=timeout,
                 log=raw,
             )
         finally:

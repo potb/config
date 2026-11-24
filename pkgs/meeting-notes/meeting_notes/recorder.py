@@ -2,7 +2,6 @@ import logging
 import os
 import signal
 import subprocess
-from datetime import datetime, timezone
 
 from . import chunks, detect
 from . import notify as notify_module
@@ -10,6 +9,7 @@ from . import notify as notify_module
 LOG = logging.getLogger(__name__)
 NOTIFY_TITLE = "meeting-notes"
 STOP_SECONDS = 5
+GRIM_TIMEOUT = 2
 
 SEGMENT_OPTIONS = [
     "-ac",
@@ -166,16 +166,19 @@ class Recorder:
         return [proc.pid for proc in self.procs]
 
 
-def screenshot(cfg, meeting_id, window, run=detect.run, now=None):
-    now = now or datetime.now(timezone.utc)
-    stamp = now.astimezone(timezone.utc).strftime(chunks.TS_FORMAT)
-    directory = cfg.screens_dir(meeting_id)
-    path = directory / f"{stamp}.png"
-    if not window.stable_id:
+def grim_argv(window):
+    return ["grim", "-t", "ppm", "-T", window.stable_id, "-"]
+
+
+def grim_run(argv, timeout):
+    return subprocess.run(argv, check=True, capture_output=True, timeout=timeout).stdout
+
+
+def screenshot(window, run=grim_run):
+    if window is None or not window.stable_id:
         return None
     try:
-        directory.mkdir(parents=True, exist_ok=True)
-        run(["grim", "-T", window.stable_id, str(path)])
+        data = run(grim_argv(window), timeout=GRIM_TIMEOUT)
     except (OSError, subprocess.SubprocessError):
         return None
-    return path
+    return data or None

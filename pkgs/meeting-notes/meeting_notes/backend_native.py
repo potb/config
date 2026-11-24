@@ -1,9 +1,8 @@
 from datetime import datetime, timezone
 
 from . import detect, state
-from .recorder import Recorder, screenshot
-
-CAPTURE_SECONDS = 300
+from .capture import Capturer
+from .recorder import Recorder
 
 
 def _utcnow():
@@ -22,23 +21,21 @@ class NativeBackend:
         detector=None,
         environ=None,
         ppid=detect.read_ppid,
+        capturer=None,
+        threaded=True,
     ):
         self.cfg = cfg
         self.ppid = ppid
         self.run = run
         self.clock = clock
         self.environ = environ
+        self.threaded = threaded
         self.recorder = recorder if recorder is not None else Recorder(cfg, run=run)
         self.detector = detector if detector is not None else detect.Detector()
+        self.capturer = capturer if capturer is not None else Capturer(cfg, run=run, environ=environ, clock=clock)
+        self.captures = cfg.live_mode != "worker"
         self.window = None
         self.meeting_id = None
-        self.last_capture = None
-
-    def _capture(self, now):
-        if self.window is None or self.meeting_id is None:
-            return
-        if screenshot(self.cfg, self.meeting_id, self.window, self.run, now) is not None:
-            self.last_capture = now
 
     def _handle(self, events, now):
         for event in events:
@@ -46,24 +43,28 @@ class NativeBackend:
                 self.recorder.start()
                 self.window = event.window
                 self.meeting_id = state.meeting_id(event.at)
-                self.last_capture = None
-                self._capture(now)
+                if self.captures:
+                    self.capturer.follow(self.meeting_id, event.app, event.window)
+                    if self.threaded:
+                        self.capturer.start()
             elif event.kind == "end":
                 self.recorder.stop()
+                if self.captures:
+                    self.capturer.release(now)
                 self.window = None
                 self.meeting_id = None
-                self.last_capture = None
         return events
 
     def _refresh_window(self, clients):
         if self.window is None:
             return
-        self.window = next((c for c in clients if c.address == self.window.address), None)
+        self.window = detect.find_window(clients, self.window) or self.window
 
-    def _due(self, now):
-        if self.last_capture is None:
-            return True
-        return (now - self.last_capture).total_seconds() >= CAPTURE_SECONDS
+    def _kept(self):
+        active = self.detector.active
+        if active is None or active[0] != detect.MEET_APP:
+            return None
+        return self.window
 
     def poll(self, now=None):
         now = now or self.clock()
@@ -72,13 +73,11 @@ class NativeBackend:
             return []
         streams, clients = snap
         candidate = detect.match_call(
-            streams, clients, self.recorder.pids(), self.cfg.ignore_apps, self.ppid
+            streams, clients, self.recorder.pids(), self.cfg.ignore_apps, self.ppid, keep=self._kept()
         )
         events = self._handle(self.detector.feed(now, candidate), now)
         if self.detector.active is not None and not events:
             self._refresh_window(clients)
-            if self._due(now):
-                self._capture(now)
         return events
 
     def manual_start(self, app, title):
@@ -99,4 +98,5 @@ class NativeBackend:
         return {"app": app, "title": title, "window": window, "started_at": self.detector.started_at}
 
     def close(self):
+        self.capturer.stop()
         self.recorder.stop()
