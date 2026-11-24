@@ -1,15 +1,25 @@
 import json
 import logging
+import os
 import subprocess
 from datetime import datetime, timedelta, timezone
 from itertools import groupby
 
 from . import asr as asr_module
 from . import diarize as diarize_module
-from . import state
+from . import filters, prompts, state
+from . import screen as screen_module
 
 LOG = logging.getLogger(__name__)
 OCR_TIMEOUT = 120
+RAPIDOCR_SCRIPT = (
+    "import sys\n"
+    "from rapidocr import RapidOCR\n"
+    "engine = RapidOCR(params={'Global.log_level': 'error',"
+    " 'EngineConfig.onnxruntime.intra_op_num_threads': int(sys.argv[2]),"
+    " 'EngineConfig.onnxruntime.inter_op_num_threads': 1})\n"
+    "print('\\n'.join(engine(sys.argv[1]).txts or ()))\n"
+)
 LINE_LIMIT = 1500
 SENTENCE_END = (".", "?", "!", "\u2026")
 PAUSE_END = (",", ";", ":")
@@ -119,12 +129,26 @@ def bounded(text, limit=None):
     return "".join(row + "\n" for row in rows)
 
 
+def ocr_argv(cfg, path):
+    if cfg.ocr_engine == "rapidocr":
+        return [cfg.rapidocr_python, "-c", RAPIDOCR_SCRIPT, str(path), str(cfg.ocr_threads)]
+    return [cfg.tesseract, str(path), "stdout", "-l", cfg.ocr_languages]
+
+
+def ocr_env(cfg):
+    env = dict(os.environ)
+    if cfg.ocr_engine == "tesseract":
+        env["OMP_THREAD_LIMIT"] = "1"
+    return env
+
+
 def ocr_image(cfg, path):
     try:
         result = subprocess.run(
-            ["nice", "-n", "10", cfg.tesseract, str(path), "stdout", "-l", cfg.ocr_languages],
+            ["nice", "-n", "10", *ocr_argv(cfg, path)],
             capture_output=True,
             text=True,
+            env=ocr_env(cfg),
             timeout=OCR_TIMEOUT,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -134,31 +158,11 @@ def ocr_image(cfg, path):
     return result.stdout
 
 
-def _captures(directory, ocr, cfg):
-    seen = set()
-    blocks = []
-    for entry in sorted(directory.iterdir()):
-        text = ocr(cfg, entry)
-        if text is None:
-            blocks.append(f"## {entry.name}\n")
-            continue
-        fresh = []
-        for line in (raw.strip() for raw in text.splitlines()):
-            if line and line not in seen:
-                seen.add(line)
-                fresh.append(line)
-        blocks.append(f"## {entry.name}\n" + "".join(f"{line}\n" for line in fresh))
-    return "".join(blocks)
-
-
 def _screen(cfg, meeting, start, end, screenpipe, ocr):
     if meeting.get("backend") == "screenpipe":
         items = screenpipe.search_screen(cfg, start, end) or []
         return "".join(f"{item}\n" for item in items)
-    directory = cfg.screens_dir(meeting["id"])
-    if not directory.is_dir():
-        return ""
-    return _captures(directory, ocr, cfg)
+    return screen_module.render(cfg, meeting, start, end, ocr)
 
 
 def _speakers(cfg, mid, lines, spans, speakers):
@@ -183,10 +187,24 @@ def fetch(cfg, mid, asr=asr_module, screenpipe=None, ocr=ocr_image, speakers=dia
     out.mkdir(parents=True, exist_ok=True)
     skipped = []
     spans = []
-    lines = asr.transcribe(cfg, start, end, asr.asr_prompt(cfg), floor=floor, skipped=skipped, spans=spans)
+    rejected = []
+    if meeting.get("backend") != "screenpipe":
+        screen_module.process_all(cfg, mid, ocr)
+    prompt = prompts.chunk_prompt(cfg, asr.asr_prompt(cfg), mid)
+    lines = asr.transcribe(
+        cfg, start, end, prompt, floor=floor, skipped=skipped, spans=spans, mid=mid, rejected=rejected,
+    )
     meta = {**meeting, "owner": cfg.owner, "transcript_source": "local" if lines else "none"}
     if skipped:
         meta["skipped_chunks"] = skipped
+    dropped = []
+    if lines:
+        lines, spans, dropped = filters.lines(cfg, lines, spans)
+    gate = screen_module.open_gate(cfg, mid) if meeting.get("backend") != "screenpipe" else None
+    if gate is not None and lines:
+        gate.add_cues([(line[0], line[2]) for line in lines], "transcript")
+    if rejected or dropped:
+        meta["filtered"] = rejected + dropped
     if lines:
         lines, meta["diarization"] = _speakers(cfg, mid, lines, spans, speakers)
     _write(out / "meta.json", json.dumps(meta, indent=2, sort_keys=True))

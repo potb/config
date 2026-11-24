@@ -25,14 +25,14 @@ def title(name):
     return f"{TITLE_PREFIX} {name}"
 
 
-def run_argv(cfg, session_title, prompt):
+def run_argv(cfg, session_title, prompt, agent=AGENT):
     model = ["--model", cfg.notes_model] if cfg.notes_model else []
     return [
         cfg.opencode,
         "run",
         "--standalone",
         "--agent",
-        AGENT,
+        agent,
         *model,
         "--archived",
         "--format",

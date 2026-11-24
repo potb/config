@@ -4,7 +4,6 @@ set -euo pipefail
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 sealed=secrets/private.yaml
 entries=(
-  "glossary=pkgs/meeting-notes/glossary.md"
   "company=private/company"
   "pipe=private/pipe.md"
   "export-skip=private/export-skip"

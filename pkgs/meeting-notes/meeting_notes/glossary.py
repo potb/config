@@ -18,7 +18,7 @@ MAX_LINE = 400
 STAMP = re.compile(r"^\[(\d\d:\d\d:\d\d)\]")
 KINDS = ("nom", "produit", "fournisseur", "entreprise", "terme", "reconnaissance")
 NOTIFY_TITLE = "meeting-notes"
-BLOCKED_READS = ("*.npz", "*.png", "*.jpg", "*.wav", "*.env", "*.env.*")
+BLOCKED_READS = ("*.npz", "*.png", "*.jpg", "*.webp", "*.ppm", "*.wav", "*.env", "*.env.*")
 
 
 class GlossaryError(RuntimeError):

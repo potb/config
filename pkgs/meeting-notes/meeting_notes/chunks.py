@@ -8,6 +8,8 @@ GRACE_SECONDS = 10
 STABLE_SECONDS = 10
 TS_FORMAT = "%Y-%m-%d_%H-%M-%S"
 SIDES = {"input": "me", "output": "others"}
+KINDS = {side: kind for kind, side in SIDES.items()}
+NEIGHBOUR_JITTER = (0, -1, 1, -2, 2)
 
 CHUNK_RE = re.compile(
     r"^(?P<dev>.+) \((?P<kind>input|output)\)_(?P<ts>\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})\.mp4$"
@@ -29,6 +31,20 @@ def parse(name):
         return None
     t0 = datetime.strptime(match["ts"], TS_FORMAT).replace(tzinfo=timezone.utc)
     return match["dev"], SIDES[match["kind"]], t0
+
+
+def neighbour(path, step):
+    path = Path(path)
+    parsed = parse(path.name)
+    if not parsed:
+        return None
+    device, side, t0 = parsed
+    for jitter in NEIGHBOUR_JITTER:
+        moment = t0 + timedelta(seconds=step * CHUNK_SECONDS + jitter)
+        candidate = path.with_name(chunk_name(device, KINDS[side], moment))
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def _scan(directory):

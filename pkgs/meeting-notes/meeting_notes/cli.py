@@ -68,6 +68,30 @@ def _parser():
     bench.add_argument("--env", help="service environment JSON, <data>/service-env.json by default")
     bench.add_argument("--judge-model", default="claude-agent/opus")
     bench.add_argument("--add-fixture", metavar="ID", help="save work/<ID> of a fetched meeting as a fixture")
+    bench_asr = sub.add_parser("bench-asr", help="compare transcription settings on the chunks of one meeting")
+    bench_asr.add_argument("id")
+    bench_asr.add_argument(
+        "--variant", action="append", default=[], metavar="NAME:KEY=VALUE,...",
+        help="keys vt, vp, model, device, threads; repeatable, the first is the baseline",
+    )
+    bench_asr.add_argument("--device", choices=("vulkan", "cpu"), help="device of the variants that set none")
+    bench_asr.add_argument("--threads", type=int, help="cpu threads of the variants that set none")
+    bench_asr.add_argument("--minutes", type=float, help="only the first minutes of the meeting")
+    bench_asr.add_argument("--clips", type=int, default=0, help="audio pairs for this many changed passages")
+    bench_asr.add_argument("--expect", help="expectations JSON, the repo fixture of the meeting by default")
+    bench_asr.add_argument("--out", help="output folder, <data>/bench/asr/<id>/<stamp> by default")
+    bench_asr.add_argument("--env", help="service environment JSON, <data>/service-env.json when no model is set")
+    work = sub.add_parser("worker", help="run the background capture, OCR and live transcription queue")
+    work.add_argument("--replay", metavar="ID", help="replay a finished meeting through the queue in a scratch folder")
+    work.add_argument("--speed", type=float, default=1.0, help="replay speed, 1 is real time")
+    work.add_argument("--minutes", type=float, help="replay only the first minutes of the meeting")
+    work.add_argument("--tail", type=float, default=0.0, help="seconds the queue keeps running after the call end")
+    work.add_argument("--out", help="replay folder, <data>/bench/replay/<id>/<stamp> by default")
+    work.add_argument("--env", help="service environment JSON, <data>/service-env.json when no model is set")
+    timeline = sub.add_parser("timeline", help="show the transcription lag, fetch, notes and Slack times of a meeting")
+    timeline.add_argument("id")
+    timeline.add_argument("--json", action="store_true")
+    timeline.add_argument("--chunks", action="store_true", help="also list every chunk with its lag")
     return parser
 
 
@@ -400,6 +424,24 @@ def cmd_bench(cfg, args, which):
     return bench.main(cfg, args)
 
 
+def cmd_bench_asr(cfg, args, which):
+    from . import bench_asr
+
+    return bench_asr.main(cfg, args)
+
+
+def cmd_worker(cfg, args, which):
+    from . import worker
+
+    return worker.main(cfg, args)
+
+
+def cmd_timeline(cfg, args, which):
+    from . import metrics
+
+    return metrics.main(cfg, args.id, as_json=args.json, chunk_rows=args.chunks)
+
+
 COMMANDS = {
     "watch": cmd_watch,
     "start": cmd_start,
@@ -416,6 +458,9 @@ COMMANDS = {
     "run-notes": cmd_run_notes,
     "bench": cmd_bench,
     "glossary": cmd_glossary,
+    "bench-asr": cmd_bench_asr,
+    "worker": cmd_worker,
+    "timeline": cmd_timeline,
 }
 
 
