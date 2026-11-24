@@ -19,7 +19,7 @@ the title in its `notes.md`, do not save notes again, and go straight to step 6 
 
 ## 1. Inputs
 The watcher has already fetched the meeting and written `work/<id>/meta.json`,
-`transcript.txt`, `screen.txt`, the screenshots in `work/<id>/screens/*.png`, and finally
+`transcript.txt`, `screen.txt`, the screen captures in `work/<id>/screens/`, and finally
 `fetched.ok`. Use those files; never fetch or transcribe yourself (it can take tens of
 minutes). If `work/<id>/fetched.ok` does not exist, leave that meeting for the next run
 and report "not fetched yet". Never run any command in the background.
@@ -27,19 +27,30 @@ and report "not fetched yet". Never run any command in the background.
   microphone) or the system audio, the other participants, in one of three forms:
   - `others:<Name>` (e.g. `others:Alice`): the voice matched a voice print the owner
     confirmed. Reliable: use that name.
+  - `others:<Name>?`: the voice matched a print by a thin margin only, or this turn is
+    short or sounds close to another voice. Write the name as `<Name> (?)`, always.
   - `others:S1`, `others:S2`, …: distinct voices with no print, numbered by talk time
-    within this meeting only. Name each S label yourself (step 2).
+    within this meeting only. Name each S label yourself (step 2). `others:S1?` is the
+    same voice S1 on an uncertain turn: give it S1's name followed by `(?)`.
   - plain `others`: speaker separation did not run or failed for this meeting, or the
     line fell outside any speaker turn. Name speakers from context as before.
 
   Wherever this file says `others`, it means any of these three forms. Speaker labels
   only exist on the system audio.
-- `screen.txt`: text visible in the call window (participant tiles, names, chat). With
-  the native backend it is the OCR of each capture under a `## <capture>.png` heading,
-  keeping only lines not already seen in an earlier capture; a heading with no text
-  means the OCR failed for that capture.
-- `screens/*.png`: captures of the call window, already read into `screen.txt`. Never
-  open them: reading images is blocked, and the OCR text is the only screen input.
+- `screen.txt`: text visible in the call window (participant tiles, names, chat), in
+  timed blocks. A `## HH:MM:SS` heading opens the text that appeared at that time of the
+  call, keeping only lines not already seen earlier, and `## HH:MM:SS-HH:MM:SS inchangé`
+  says no new text appeared over that interval. Runs fetched before the timed format
+  have one `## <capture>.png` heading per capture instead. A heading with no text means
+  the OCR read nothing on that capture. Use the times to tell who was on screen or
+  sharing when a line was spoken.
+- `meta.json` `screen_gaps`, when present: stretches (`start`, `end` in UTC, `title`
+  seen) when the captured window showed something else than the call, such as another
+  tab, or was closed. There are no captures then, so `screen.txt` says nothing about
+  that stretch: never read it as someone leaving or a screen share ending.
+- `screens/`: captures of the call window (WebP, PNG for older runs), already read into
+  `screen.txt`. Never open them: reading images is blocked, and the OCR text is the
+  only screen input.
 - **Not a real meeting: skip.** If there are < 80 words,
   or only one side ever speaks (no two-way conversation), run
   `meeting-notes finish --id <id> --skip "<reason>"` and move on. Nothing is saved.
@@ -62,29 +73,33 @@ Read `glossary.md`, `transcript.txt`, `screen.txt` and `meta.json`.
   or phrase heard on both sides was said twice (a repeat, a quote, an agreement).
 - Speech-to-text errors, especially glossary terms (e.g. "pio", "peyo" → Peïo;
   "cube rennes" → Kubernetes; "grand fana" → Grafana).
-- Speakers: `me` is the owner (Peïo by default). `others:<Name>` labels come from
-  confirmed voice prints: keep them. For each `others:S<n>`, pick one name from
+- Speakers: the diarization has priority over your reading of the content. `me` is the
+  owner (Peïo by default) and `me` is never reassigned, whatever the content says.
+  `others:<Name>` labels come from confirmed voice prints: keep them. Change one only on
+  a strong cue: the person is named or addressed just before the line, or describes
+  their own work without ambiguity. The word « réponse » alone is not a cue, nor is a
+  short interjection ("ouais", "ok", a few words). Without a strong cue keep the name
+  and write `<Name> (?)`. An `others:<Name>?` label is always written `<Name> (?)`.
+  For each `others:S<n>`, pick one name from
   `meta.json` title/attendees, names visible in `screen.txt` (the OCR of the Meet
   tiles) and the content (who is addressed by name, who answers, who describes their own
   work), excluding names already taken by a print. One name per S label, the same for
   the whole meeting; add `(?)` after the name only when truly unsure. Two S labels are
   two different voices: never give them the same name unless the content proves it.
-  A short interjection ("ouais", "ok", a few words) can carry the wrong label: trust the
-  conversation over the label there. Plain `others`: use the same sources; one other
+  Plain `others`: use the same sources; one other
   participant with a clear name: use it; several: context; when unsure write
   "Participant 1/2…" rather than guessing. Never write `S1`, `others` or `others:…` in
   `transcript.md` or the notes: always a name or "Participant N".
 
 ## 3. Title, folder, sensitivity: decide before saving anything
-- **Title**, used for the folder and both files: the `title` of `meta.json` without the
-  app around it. Remove a leading `Meet - ` and a trailing browser or app name
-  (` - Google Chrome`, ` - Chromium`, ` - Firefox`, ` | Microsoft Teams`...):
-  `Meet - Point Alice x Bob - Google Chrome` gives `Point Alice x Bob`. Keep the rest exactly
-  as written: never translate, reword, shorten or complete it, and add no date or name.
-  Only when what is left is empty or generic (an app name like "Zoom", "Google Meet",
-  "Manual" or "Manual test", or a bare Meet code like `ywo-yfuh-hnz`), write
-  `<other person> - <topic> - <YYYY-MM-DD>` instead (e.g.
-  `Alice - Point hebdo - 2026-10-29`).
+- **Title**, used for the folder and both files, in the form `<subject> - <YYYY-MM-DD>`
+  (e.g. `Point hebdo release - 2026-10-29`). The date is the local date of the meeting.
+  The subject is deduced from what was discussed, in a few words, in the language of
+  the meeting. It is never from a participant name, and never from the `title` of
+  `meta.json` when that title is generic (an app name like "Zoom", "Google Meet",
+  "Manual", `Meet - ...` with a browser name after it, or a bare Meet code like
+  `ywo-yfuh-hnz`). Participants go in the meta line of the notes and of the transcript,
+  never in the title.
 - **Folder** `meetings/YYYY-MM-DD-<slug>/` (slug: short lowercase ASCII kebab-case of the
   title without the date; if the folder exists for another meeting, append `-HHMM`).
 - **Sensitive** if a substantial part covers: legal matters (disputes, litigation, legal advice),
@@ -130,11 +145,13 @@ equivalents for an English one), save as `<folder>/notes.md`:
 ## Actions
 - **<owner>** : <action> (<deadline if stated>)
 ## Questions ouvertes
+## Discussions
+- **<topic>** : <Name> <position> ; <Name> <position>
 ## Contexte notable
 Numbers, prices, objections, quotes worth keeping (quotes verbatim in original language).
 
 ---
-_<app> | <start>-<end> | <minutes> min | meeting <id>_
+_<app> | <start>-<end> | <minutes> min | Participants : Peïo, ... | meeting <id>_
 ```
 In the transcript header and the notes footer, `<start>` and `<end>` are the `start` and
 `end` of `meta.json` as local `HH:MM`, the clock of `transcript.txt`, joined by a plain
@@ -150,11 +167,21 @@ Empty section: "—". Owners and deadlines only if actually said: "je vais / je 
 occupe" → that speaker; "tu peux…?" + "oui" → the person who said yes; "je continue X /
 il faudrait que je…" → that speaker; "il faut qu'on / on doit" said and agreed by both →
 **Équipe** (never guess a person).
-- **Décisions** = explicit agreement: both said yes ("ok, faisons ça", "complètement",
-  "go"), or the owner of the topic committed. Advice ("tu devrais…"), a proposal one person
-  made, a hedge ("à la limite", "je me demande si", "il faudra voir") or an idea that was
-  later contradicted is **not** a decision: put it under Questions ouvertes or Contexte
-  notable as "proposé par X" / "piste".
+- **Décisions**. A proposal followed by an explicit agreement from another participant is
+  a Décision. The agreement is a clear yes ("ok, parfait", "carrément", "ça marche",
+  "complètement", "go"), and the owner of the topic committing alone counts too. Write
+  the author of the proposal, then the exact words of the agreement and who said them:
+  `- <what was decided> (proposé par <Name>) : « Ok, parfait » (<Name>)`. An action may
+  follow from the decision and is listed under Actions as well, but a decision never
+  reduces to an action: when someone proposed a way of working and the other agreed, the
+  way of working is the Décision, whoever then does the work. Advice ("tu devrais…"), a
+  proposal nobody answered, a hedge ("à la limite", "je me demande si", "il faudra
+  voir") or an idea that was later contradicted is **not** a decision: put it under
+  Questions ouvertes or Contexte notable as "proposé par X" / "piste".
+- **Discussions** = one bullet per substantive topic with no decision and no action, each
+  position attributed to who held it, in the words of the transcript: a topic where the
+  speakers explored, compared or disagreed and nothing was settled. A topic that ended in
+  a decision or an action goes under Décisions or Actions, not here. Empty section: "—".
 - **Actions** need an owner who said they would do it. A suggestion to the other person
   ("tu peux demander à ton agent de…") is an action only if they accepted it; otherwise
   leave it out. An illustrative example ("genre une release la semaine
@@ -189,6 +216,16 @@ Then save the notes right away:
 If sensitive, add `--sensitive "<short reason>"`: the meeting is recorded as sensitive and
 `finish` keeps it out of any shared channel. If this command fails, stop working on this meeting and report the
 error: do not go on to step 6.
+If `finish` refuses because the me/others lock of the two tracks does not hold (exit code
+2, nothing is saved or posted), it names each line, for example
+`[11:43] '...' est sur le micro (me) mais attribué à <Name>` or
+`[12:24] '...' est sur le son des autres (others) mais attribué à <owner>`: a `me` line
+credited to someone else, or a line of the other participants credited to the owner. Fix
+their attribution in `transcript.md` and `notes.md`, save the files again and run the
+same command once more. A line starting with `avertissement` (a confirmed voice print
+given another name) does not block: check it, and keep the print's name unless a strong
+cue says otherwise. Never look for a way around the refusal: only the owner can force a
+publication. The same lock runs again at step 6.
 
 ## 6. Save the corrected transcript
 

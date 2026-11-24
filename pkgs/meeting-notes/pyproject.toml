@@ -12,3 +12,6 @@ meeting-notes = "meeting_notes.cli:main"
 
 [tool.setuptools]
 packages = ["meeting_notes"]
+
+[tool.setuptools.package-data]
+meeting_notes = ["data/*.txt"]

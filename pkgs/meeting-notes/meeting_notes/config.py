@@ -1,10 +1,27 @@
+import math
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
+
+from . import overlap as overlap_setting
+from . import vad as vad_setting
 
 BACKENDS = ("native", "screenpipe")
 SLACK_DESTINATIONS = ("dm", "channel")
 NEVER = "never"
+CAPTURE_FORMATS = ("webp", "png")
+OCR_ENGINES = ("tesseract", "rapidocr")
+LIVE_MODES = ("thread", "worker")
+WHISPER_DEVICES = ("vulkan", "cpu")
+SIDELOCK_MODES = ("block", "warn")
+OFF = "off"
+OCR_GATE_MODES = (OFF, "on")
+SHARE_LABEL = r"(?im)\bpresenting\b|\bvous présentez\b|^.{1,60}\bprésente\s*$"
+TRANSCRIPT_CUE = (
+    r"(?i)\b(?:partag\w*|montr\w*|voi[rst]|voy\w*|see|share\w*|show\w*)(?:\W+\w+){0,3}?\W+(?:[ée]crans?|screens?)\b"
+    r"|\b(?:[ée]crans?|screens?)(?:\W+\w+){0,3}?\W+(?:partag\w*|shared?|visible)\b"
+)
 
 
 def _flag(environ, name, default):
@@ -26,6 +43,39 @@ def _int(environ, name, default):
         raise ValueError(f"{name} must be an integer, got {raw!r}") from None
 
 
+def _positive(environ, name, default):
+    value = _int(environ, name, default)
+    if value < 1:
+        raise ValueError(f"{name} must be a positive integer, got {value!r}")
+    return value
+
+
+def _float(environ, name, default):
+    raw = environ.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError(f"{name} must be a number, got {raw!r}") from None
+    if not math.isfinite(value):
+        raise ValueError(f"{name} must be a finite number, got {raw!r}")
+    return value
+
+
+def _optional_float(environ, name, default):
+    if environ.get(name) == OFF:
+        return None
+    return _float(environ, name, default)
+
+
+def _choice(environ, name, default, choices):
+    value = _str(environ, name, default)
+    if value not in choices:
+        raise ValueError(f"{name} must be one of {choices}, got {value!r}")
+    return value
+
+
 def _retention(environ, name, default):
     raw = environ.get(name)
     if raw is None or raw == "":
@@ -43,14 +93,88 @@ def _str(environ, name, default):
     return raw if raw else default
 
 
+def _str_or_file(environ, name):
+    value = _str(environ, name, "")
+    path = environ.get(f"{name}_FILE")
+    if value or not path:
+        return value
+    try:
+        return Path(path).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
 def _list(environ, name):
     raw = environ.get(name) or ""
     return tuple(item.strip().lower() for item in raw.split(",") if item.strip())
 
 
+def _vad(environ):
+    threshold = environ.get("MEETING_NOTES_VAD_THRESHOLD") or None
+    pad = environ.get("MEETING_NOTES_VAD_PAD_MS")
+    if threshold is None and not pad:
+        return None
+    try:
+        threshold = vad_setting.parse_threshold(threshold or vad_setting.VAD_THRESHOLD)
+    except ValueError as error:
+        raise ValueError(f"MEETING_NOTES_VAD_THRESHOLD: {error}") from None
+    try:
+        pad = vad_setting.parse_pad(pad)
+    except ValueError as error:
+        raise ValueError(f"MEETING_NOTES_VAD_PAD_MS: {error}") from None
+    return threshold, pad
+
+
+def _overlap(environ):
+    raw = environ.get("MEETING_NOTES_ASR_OVERLAP")
+    if raw is None or raw == "":
+        return None
+    try:
+        return overlap_setting.parse_seconds(raw)
+    except ValueError as error:
+        raise ValueError(f"MEETING_NOTES_ASR_OVERLAP: {error}") from None
+
+
+def _models(environ, name):
+    found = []
+    for item in (environ.get(name) or "").split(","):
+        if not item.strip():
+            continue
+        key, sep, value = item.partition("=")
+        key, value = key.strip(), value.strip()
+        if not sep or not key or not value:
+            raise ValueError(f"{name} must be a comma-separated list of name=path, got {item.strip()!r}")
+        found.append((key, Path(value)))
+    return tuple(found)
+
+
 def _path(environ, name, default):
     raw = environ.get(name)
     return Path(raw) if raw else default
+
+
+def _share(environ, name, default):
+    value = _float(environ, name, default)
+    if not 0 <= value <= 1:
+        raise ValueError(f"{name} must be between 0 and 1, got {value!r}")
+    return value
+
+
+def _pattern(environ, name, default):
+    value = _str(environ, name, default)
+    try:
+        re.compile(value)
+    except re.error as error:
+        raise ValueError(f"{name} is not a valid regular expression: {error}") from None
+    return value
+
+
+def _crop(environ):
+    top = _share(environ, "MEETING_NOTES_OCR_GATE_CROP_TOP", 0.085)
+    bottom = _share(environ, "MEETING_NOTES_OCR_GATE_CROP_BOTTOM", 0.915)
+    if top >= bottom:
+        raise ValueError(f"MEETING_NOTES_OCR_GATE_CROP_TOP ({top}) must be below the bottom crop ({bottom})")
+    return top, bottom
 
 
 @dataclass(frozen=True)
@@ -90,6 +214,34 @@ class Config:
     mic_source: str = ""
     monitor_source: str = ""
     glossary_repo: Path | None = None
+    capture_seconds: int = 300
+    capture_format: str = "webp"
+    cwebp: str = "cwebp"
+    ocr_engine: str = "tesseract"
+    rapidocr_python: str = "python3"
+    ocr_threads: int = 4
+    screen_terms: bool = False
+    live_mode: str = "thread"
+    live_device: str = "vulkan"
+    live_threads: int = 4
+    asr_device: str = "vulkan"
+    asr_threads: int = 4
+    mic_floor_db: float = -42.0
+    diarization_weak_margin: float | None = 0.05
+    sidelock: str = "block"
+    vad: tuple[str, int | None] | None = None
+    asr_overlap: float | None = None
+    models: tuple[tuple[str, Path], ...] = ()
+    asr_cache_dir: Path | None = None
+    ocr_gate: bool = False
+    ocr_gate_edge_min: float = 0.085
+    ocr_gate_cue_edge_min: float = 0.05
+    ocr_gate_white_min: float = 0.25
+    ocr_gate_crop: tuple[float, float] = (0.085, 0.915)
+    ocr_gate_sample_seconds: int = 30
+    ocr_gate_hold_seconds: int = 20
+    ocr_gate_share_label: str = SHARE_LABEL
+    ocr_gate_transcript_cue: str = TRANSCRIPT_CUE
 
     @classmethod
     def from_env(cls, environ=os.environ):
@@ -127,8 +279,8 @@ class Config:
             min_minutes=_int(environ, "MEETING_NOTES_MIN_MINUTES", 5),
             slack=_flag(environ, "MEETING_NOTES_SLACK", False),
             slack_post_to=slack_post_to,
-            slack_channel=_str(environ, "MEETING_NOTES_SLACK_CHANNEL", ""),
-            slack_user=_str(environ, "MEETING_NOTES_SLACK_USER", ""),
+            slack_channel=_str_or_file(environ, "MEETING_NOTES_SLACK_CHANNEL"),
+            slack_user=_str_or_file(environ, "MEETING_NOTES_SLACK_USER"),
             slack_token_file=_path(environ, "MEETING_NOTES_SLACK_TOKEN_FILE", None),
             screenpipe=_str(environ, "MEETING_NOTES_SCREENPIPE", "screenpipe"),
             screenpipe_url=_str(environ, "MEETING_NOTES_SCREENPIPE_URL", "http://127.0.0.1:3030"),
@@ -144,6 +296,33 @@ class Config:
             mic_source=_str(environ, "MEETING_NOTES_MIC_SOURCE", ""),
             monitor_source=_str(environ, "MEETING_NOTES_MONITOR_SOURCE", ""),
             glossary_repo=_path(environ, "MEETING_NOTES_GLOSSARY_REPO", None),
+            capture_seconds=_positive(environ, "MEETING_NOTES_CAPTURE_SECONDS", 300),
+            capture_format=_choice(environ, "MEETING_NOTES_CAPTURE_FORMAT", "webp", CAPTURE_FORMATS),
+            cwebp=_str(environ, "MEETING_NOTES_CWEBP", "cwebp"),
+            ocr_engine=_choice(environ, "MEETING_NOTES_OCR_ENGINE", "tesseract", OCR_ENGINES),
+            rapidocr_python=_str(environ, "MEETING_NOTES_RAPIDOCR_PYTHON", "python3"),
+            ocr_threads=_positive(environ, "MEETING_NOTES_OCR_THREADS", 4),
+            screen_terms=_flag(environ, "MEETING_NOTES_SCREEN_TERMS", False),
+            live_mode=_choice(environ, "MEETING_NOTES_LIVE_MODE", "thread", LIVE_MODES),
+            live_device=_choice(environ, "MEETING_NOTES_LIVE_DEVICE", "vulkan", WHISPER_DEVICES),
+            live_threads=_positive(environ, "MEETING_NOTES_LIVE_THREADS", 4),
+            asr_device=_choice(environ, "MEETING_NOTES_ASR_DEVICE", "vulkan", WHISPER_DEVICES),
+            asr_threads=_positive(environ, "MEETING_NOTES_ASR_THREADS", 4),
+            mic_floor_db=_float(environ, "MEETING_NOTES_MIC_FLOOR_DB", -42.0),
+            diarization_weak_margin=_optional_float(environ, "MEETING_NOTES_DIARIZATION_WEAK_MARGIN", 0.05),
+            sidelock=_choice(environ, "MEETING_NOTES_SIDELOCK", "block", SIDELOCK_MODES),
+            vad=_vad(environ),
+            asr_overlap=_overlap(environ),
+            models=_models(environ, "MEETING_NOTES_MODELS"),
+            ocr_gate=_choice(environ, "MEETING_NOTES_OCR_GATE", OFF, OCR_GATE_MODES) != OFF,
+            ocr_gate_edge_min=_share(environ, "MEETING_NOTES_OCR_GATE_EDGE_MIN", 0.085),
+            ocr_gate_cue_edge_min=_share(environ, "MEETING_NOTES_OCR_GATE_CUE_EDGE_MIN", 0.05),
+            ocr_gate_white_min=_share(environ, "MEETING_NOTES_OCR_GATE_WHITE_MIN", 0.25),
+            ocr_gate_crop=_crop(environ),
+            ocr_gate_sample_seconds=_positive(environ, "MEETING_NOTES_OCR_GATE_SAMPLE_SECONDS", 30),
+            ocr_gate_hold_seconds=_positive(environ, "MEETING_NOTES_OCR_GATE_HOLD_SECONDS", 20),
+            ocr_gate_share_label=_pattern(environ, "MEETING_NOTES_OCR_GATE_SHARE_LABEL", SHARE_LABEL),
+            ocr_gate_transcript_cue=_pattern(environ, "MEETING_NOTES_OCR_GATE_TRANSCRIPT_CUE", TRANSCRIPT_CUE),
         )
 
     @property
@@ -160,7 +339,7 @@ class Config:
 
     @property
     def cache_dir(self):
-        return self.work_dir / "asr-cache"
+        return self.asr_cache_dir or self.work_dir / "asr-cache"
 
     @property
     def runs_dir(self):

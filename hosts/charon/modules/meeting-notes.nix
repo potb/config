@@ -3,6 +3,10 @@
     backend = "native";
     model = "large-v3";
     live = true;
+    liveMode = "worker";
+    ocrEngine = "rapidocr";
+    ocrGate = "on";
+    captureSeconds = 1;
     retentionDays = null;
     privateData = true;
     slack = {

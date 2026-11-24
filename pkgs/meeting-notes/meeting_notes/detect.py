@@ -30,6 +30,8 @@ BROWSER_SUFFIX = re.compile(
     r"\s+[-–—]\s+(Google Chrome|Chromium|Mozilla Firefox|Firefox)$", re.I
 )
 MEET_PREFIX = "Meet - "
+HUDDLE = "Huddle"
+MEET_APP = "Google Meet"
 MAX_ANCESTORS = 8
 NATIVE_APPS = {
     "zoom": "Zoom",
@@ -68,6 +70,7 @@ class Client(NamedTuple):
     size: tuple
     stable_id: str = ""
     focus: int = -1
+    initial_title: str = ""
 
 
 class Candidate(NamedTuple):
@@ -85,9 +88,9 @@ class Event(NamedTuple):
     at: object
 
 
-def run(argv, env=None):
+def run(argv, env=None, timeout=10):
     return subprocess.run(
-        argv, check=True, capture_output=True, text=True, timeout=10, env=env
+        argv, check=True, capture_output=True, text=True, timeout=timeout, env=env
     ).stdout
 
 
@@ -160,6 +163,7 @@ def parse_clients(objs):
             tuple(obj.get("size") or (0, 0)),
             str(obj.get("stableId") or ""),
             _focus(obj.get("focusHistoryID")),
+            obj.get("initialTitle") or "",
         )
         for obj in objs or []
     ]
@@ -219,18 +223,24 @@ def _is_slack(stream):
     return any("slack" in name for name in _names(stream))
 
 
+def _is_huddle(client):
+    return HUDDLE in client.title or HUDDLE in client.initial_title
+
+
+def _huddle_rank(client):
+    width, height = (tuple(client.size) + (0, 0))[:2]
+    return (HUDDLE not in client.initial_title, HUDDLE not in client.title, -(width * height))
+
+
 def _match_specific(stream, clients, chain):
     names = _names(stream)
     own = _stream_windows(clients, chain)
     if _is_slack(stream):
-        huddles = [
-            c
-            for c in clients
-            if "Huddle" in c.title and (c in own or "slack" in c.cls.lower())
-        ]
+        huddles = [c for c in clients if _is_huddle(c) and (c in own or "slack" in c.cls.lower())]
         if not huddles:
             return None
-        return Candidate("Slack", huddles[0].title, huddles[0])
+        window = sorted(huddles, key=_huddle_rank)[0]
+        return Candidate("Slack", window.title, window)
     for key, label in NATIVE_APPS.items():
         if any(key in name for name in names):
             window = own[0] if own else None
@@ -244,8 +254,34 @@ def _match_specific(stream, clients, chain):
         window = next((c for c in own if c in meet), None)
         if window is None:
             window = sorted(meet, key=_focus_rank)[0]
-        return Candidate("Google Meet", window.title, window)
+        return Candidate(MEET_APP, window.title, window)
     return None
+
+
+def same_window(a, b):
+    if a is None or b is None:
+        return False
+    if a.stable_id and b.stable_id:
+        return a.stable_id == b.stable_id
+    return a.address == b.address
+
+
+def find_window(clients, window):
+    return next((c for c in clients or () if same_window(c, window)), None)
+
+
+def meet_window(clients, title):
+    meet = [c for c in clients or () if c.title.startswith(MEET_PREFIX)]
+    return min(meet, key=lambda c: (c.title != title, _focus_rank(c)), default=None)
+
+
+def _match_kept(stream, clients, keep):
+    if keep is None or not _browser_key(stream):
+        return None
+    window = find_window(clients, keep)
+    if window is None:
+        return None
+    return Candidate(MEET_APP, window.title, window)
 
 
 def _match_web_app(stream, clients, chain):
@@ -276,7 +312,7 @@ def _match_generic(stream, clients, chain):
     return Candidate(app, (window.title if window else "") or app, window, True)
 
 
-def match_call(streams, clients, ignore_pids=(), ignore_apps=(), ppid=read_ppid):
+def match_call(streams, clients, ignore_pids=(), ignore_apps=(), ppid=read_ppid, keep=None):
     ignored = set(ignore_pids or ())
     eligible = []
     for stream in streams:
@@ -288,7 +324,10 @@ def match_call(streams, clients, ignore_pids=(), ignore_apps=(), ppid=read_ppid)
         if _is_ignored(stream, clients, chain, ignore_apps):
             continue
         eligible.append((stream, chain))
-    for rule in (_match_specific, _match_web_app, _match_generic):
+    def kept(stream, clients, chain):
+        return _match_kept(stream, clients, keep)
+
+    for rule in (_match_specific, kept, _match_web_app, _match_generic):
         for stream, chain in eligible:
             found = rule(stream, clients, chain)
             if found:
@@ -411,14 +450,26 @@ def _hyprland_env(environ):
     return env
 
 
-def snapshot(run=run, environ=None):
+SNAPSHOT_ERRORS = (OSError, subprocess.SubprocessError, ValueError, AttributeError, TypeError)
+
+
+def clients(run=run, environ=None):
     environ = os.environ if environ is None else environ
+    env = _hyprland_env(environ)
+    if env is None:
+        return None
+    try:
+        return parse_clients(json.loads(run(["hyprctl", "clients", "-j"], env=env)))
+    except SNAPSHOT_ERRORS:
+        return None
+
+
+def snapshot(run=run, environ=None):
     try:
         streams = parse_pw_dump(json.loads(run(["pw-dump"])))
-        env = _hyprland_env(environ)
-        if env is None:
-            return None
-        clients = parse_clients(json.loads(run(["hyprctl", "clients", "-j"], env=env)))
-    except (OSError, subprocess.SubprocessError, ValueError, AttributeError, TypeError):
+    except SNAPSHOT_ERRORS:
         return None
-    return streams, clients
+    found = clients(run, environ)
+    if found is None:
+        return None
+    return streams, found

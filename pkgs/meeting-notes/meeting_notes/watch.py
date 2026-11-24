@@ -17,6 +17,9 @@ from . import glossary as glossary_module
 from . import notify as notify_module
 from . import opencode
 from . import pending as pending_module
+from . import prompt as notes_prompt
+from . import prompts
+from . import worker as worker_module
 
 LOG = logging.getLogger(__name__)
 
@@ -36,42 +39,17 @@ MAX_ATTEMPTS = 3
 NOTES_BATCH = 3
 SIDES = ("me", "others")
 NOTIFY_TITLE = "meeting-notes"
-
-SLACK_SENTENCE = {
-    False: (
-        "Slack is disabled: do not send, post or share anything, anywhere. Save the notes and "
-        "the transcript locally through meeting-notes finish only."
-    ),
-    True: (
-        "meeting-notes finish does all the posting: you must never post, send or share "
-        "anything itself, anywhere, and never call Slack or any other service. Save the notes "
-        "and the transcript through meeting-notes finish only."
-    ),
-}
-
-PROMPT = """You process the meetings recorded for OWNER. In every transcript the microphone \
-side, 'me', is OWNER; 'others' is the system audio, the other participants.
-
-Follow pipe.md in the current directory step by step, and use glossary.md in the current \
-directory for names, products and terms. The watcher has already fetched each pending \
-meeting into work/<id>/: never fetch or transcribe yourself. To name the participants, \
-use meta.json and screen.txt, which holds the OCR text of the captures in \
-work/<id>/screens/*.png. Never open the captures themselves: the OCR text is the only \
-screen input. In transcript.txt an 'others:<Name>' label comes from a voice print the owner \
-confirmed and is reliable; 'others:S1', 'others:S2'... are distinct unknown voices, so give \
-each S label one name from meta.json, screen.txt and the content, keep it the same through \
-the meeting, and add '(?)' only when truly unsure. A short interjection can carry the wrong \
-label.
-
-The shell runs only `meeting-notes pending` and `meeting-notes finish ...`, each as a \
-command of its own: any other command, and any chained command (`;`, `&&`, `|`), is \
-refused. Use the read, glob and grep tools for files.
-
-SLACK_RULE Never read, print or source .env or any other credentials file."""
+LIVE_ACTIVE = ("running", "worker")
 
 
 def prompt(cfg):
-    return PROMPT.replace("SLACK_RULE", SLACK_SENTENCE[bool(cfg.slack)]).replace("OWNER", cfg.owner)
+    return notes_prompt.render(cfg)
+
+
+def live_state(cfg):
+    if not cfg.live:
+        return "off"
+    return "worker" if cfg.live_mode == "worker" else "running"
 
 
 def poll_seconds(cfg):
@@ -170,7 +148,8 @@ class Live:
         if self.stopped.is_set():
             return
         w = self.watcher
-        result = w.asr.live_pass(w.cfg, self.start, w.asr.asr_prompt(w.cfg), self.stopped.is_set, clock=w.clock)
+        prompt = prompts.chunk_prompt(w.cfg, w.asr.asr_prompt(w.cfg), self.mid)
+        result = w.asr.live_pass(w.cfg, self.start, prompt, self.stopped.is_set, clock=w.clock, mid=self.mid)
         if result.slow:
             self.slow_streak += 1
         elif result.done:
@@ -263,7 +242,7 @@ class Watcher:
             for mid in stale:
                 start = _moment(st["meetings"][mid]["start"], now)
                 state.end_meeting(st, mid, self._last_audio(start, now))
-                if st["meetings"][mid].get("live") == "running":
+                if st["meetings"][mid].get("live") in LIVE_ACTIVE:
                     st["meetings"][mid]["live"] = "done"
         for mid in stale:
             LOG.warning("closed stale meeting %s", mid)
@@ -312,7 +291,10 @@ class Watcher:
         at = _moment(getattr(event, "at", None) or getattr(event, "start", None), now)
         source = "manual" if self.manual_pending else "auto"
         self.manual_pending = False
-        extra = {"live": "running" if self.cfg.live else "off"}
+        extra = {"live": live_state(self.cfg)}
+        window = worker_module.window_record(getattr(event, "window", None))
+        if window is not None:
+            extra["window"] = window
         screenpipe_id = getattr(event, "screenpipe_id", None)
         if screenpipe_id is not None:
             extra["screenpipe_id"] = screenpipe_id
@@ -326,7 +308,7 @@ class Watcher:
         self.current = mid
         self.audio_since = now
         self.audio_alert = False
-        if self.cfg.live:
+        if extra["live"] == "running":
             self._start_live(mid, at, now)
 
     def _end(self, event, now):
@@ -340,7 +322,7 @@ class Watcher:
         self._stop_live()
         with state.locked(self.cfg.state_path) as st:
             state.end_meeting(st, mid, at)
-            if st["meetings"][mid].get("live") == "running":
+            if st["meetings"][mid].get("live") in LIVE_ACTIVE:
                 st["meetings"][mid]["live"] = "done"
         LOG.info("meeting %s ended", mid)
         self.current = None

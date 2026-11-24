@@ -46,12 +46,34 @@ devaient faire, `glossary.md` donne les noms et les termes justes.
    - `[…]` injustifiés : un passage audible et compréhensible dans le brut remplacé par
      `[…]`. Donne le compte et des exemples.
 
+4. Critères de `pipe.md` sur les notes et le transcript corrigé :
+   - Décisions avec citation : une proposition suivie d'un accord explicite d'un autre
+     participant (« ok, nickel », « carrément », « ça marche », « go ») est une Décision.
+     Elle porte l'auteur de la proposition et la citation exacte de l'accord avec son
+     auteur, présente mot pour mot dans le transcript. Liste les décisions du transcript
+     qui manquent dans Décisions, celles qui n'ont pas de citation ou une citation
+     absente du transcript, et celles réduites à une simple action. Cite les lignes
+     `[HH:MM:SS]` de la proposition et de l'accord ;
+   - Discussions présente et attribuée : la section existe, avec une puce par sujet de
+     fond sans décision ni action, et la position de chacun attribuée à la bonne
+     personne. Liste les sujets de fond absents, les positions mal attribuées ou
+     inventées, et les sujets décidés rangés à tort ici ;
+   - titre conforme : `pipe.md` impose `<sujet> - <YYYY-MM-DD>` et les participants dans
+     la ligne méta. Le titre et la ligne méta sont masqués pour garder les runners
+     anonymes : ne les note pas ;
+   - aucune réattribution sans indice fort : compare chaque locuteur du transcript
+     corrigé au `who` du brut. `me` ne change jamais. Un `others:<Nom>` ne change que si
+     la personne est nommée ou interpellée juste avant, ou décrit son propre travail sans
+     ambiguïté ; le mot « réponse » seul ne suffit pas. Sans indice fort le nom brut reste,
+     suivi de `(?)` si le doute est réel, et un `others:<Nom>?` s'écrit toujours
+     `<Nom> (?)`. Liste chaque réattribution sans indice fort avec son horodatage.
+
 ## Rapport
-En français. Une section par réunion, une sous-section par runner, avec les trois listes
+En français. Une section par réunion, une sous-section par runner, avec les listes
 ci-dessus. Puis un tableau final :
 
-| Réunion | Runner | PASS | OVERSTATED | INVENTED | Engagements manqués | Erreurs d'attribution | `[…]` injustifiés |
-|---|---|---|---|---|---|---|---|
+| Réunion | Runner | PASS | OVERSTATED | INVENTED | Engagements manqués | Erreurs d'attribution | `[…]` injustifiés | Décisions sans citation | Discussions manquantes | Réattributions sans indice fort |
+|---|---|---|---|---|---|---|---|---|---|---|
 
 Termine par une ligne par réunion : le runner que tu préfères et pourquoi, en une phrase.
 Ne parle ni de modèles ni de fournisseurs.
