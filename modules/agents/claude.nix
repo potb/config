@@ -66,6 +66,12 @@
           url = "https://mcp.sentry.dev/mcp";
         };
       }
+      // lib.optionalAttrs (config.services ? costo-knowledge && config.services.costo-knowledge.enable) {
+        knowledge = {
+          type = "stdio";
+          command = "${config.services.costo-knowledge.mcpPackage}/bin/costo-knowledge-mcp";
+        };
+      }
       // lib.optionalAttrs isLinux {
         desktop = {
           type = "stdio";
