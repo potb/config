@@ -7,7 +7,11 @@
 
   darwin = {};
 
-  home = {pkgs, ...}: let
+  home = {
+    config,
+    pkgs,
+    ...
+  }: let
     isLinux = pkgs.stdenv.hostPlatform.isLinux;
     isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
 
@@ -32,6 +36,12 @@
         sentry = {
           type = "remote";
           url = "https://mcp.sentry.dev/mcp";
+        };
+      }
+      // lib.optionalAttrs (config.services ? costo-knowledge && config.services.costo-knowledge.enable) {
+        knowledge = {
+          type = "local";
+          command = ["${config.services.costo-knowledge.mcpPackage}/bin/costo-knowledge-mcp"];
         };
       }
       // lib.optionalAttrs isLinux {
