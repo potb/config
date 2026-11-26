@@ -73,6 +73,10 @@
         type = lib.types.str;
         default = "claude-agent/sonnet";
       };
+      contextCommand = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+      };
       ocrLanguages = lib.mkOption {
         type = lib.types.listOf lib.types.str;
         default = ["eng" "fra"];
@@ -299,6 +303,9 @@ in {
         MEETING_NOTES_SPEAKER_MODEL = "${pkgs.meeting-notes-models.wespeaker-resnet34}";
         MEETING_NOTES_DIARIZATION_VAD_MODEL = "${pkgs.meeting-notes-models.silero-vad-onnx}";
       }
+      // lib.optionalAttrs (cfg.contextCommand != null) {
+        MEETING_NOTES_CONTEXT_COMMAND = cfg.contextCommand;
+      }
       // lib.optionalAttrs (gate.shareLabel != null) {
         MEETING_NOTES_OCR_GATE_SHARE_LABEL = gate.shareLabel;
       }
@@ -388,8 +395,42 @@ in {
             "company"
             "*transcript.txt"
             "*meta.json"
+            "*context.md"
           ]
           ++ rules "deny" "shell" ["*--allow-sides*"];
+      };
+      agents.meeting-notes-context = {
+        description = "Builds the context brief of a meeting from the knowledge index";
+        mode = "primary";
+        permissions =
+          [(rule "deny" "*" "*")]
+          ++ rules "allow" "read" ["*"]
+          ++ rules "deny" "read" ["/*"]
+          ++ rules "allow" "read" [dataDir "${dataDir}/*" meetingsDir "${meetingsDir}/*"]
+          ++ [
+            (rule "allow" "glob" "*")
+            (rule "allow" "grep" "*")
+            (rule "allow" "external_directory" "${meetingsDir}/*")
+          ]
+          ++ lib.optionals (cfg.contextCommand != null) [
+            (rule "allow" "shell" cfg.contextCommand)
+            (rule "allow" "shell" "${cfg.contextCommand} *")
+          ]
+          ++ rules "allow" "edit" ["work/*/context.md" "${dataDir}/work/*/context.md"]
+          ++ rules "deny" "read" [
+            "*.png"
+            "*.jpg"
+            "*.webp"
+            "*.ppm"
+            "*.npz"
+            "*.env"
+            "*.env.*"
+            "voices"
+            "voices/*"
+            "*/voices"
+            "*/voices/*"
+          ]
+          ++ rules "deny" "shell" ["*;*" "*&&*" "*|*" "*>*" "*<*" "*`*" "*$(*"];
       };
     };
     searchIgnore = ''
@@ -408,6 +449,7 @@ in {
 
     home.file = {
       ".local/share/meeting-notes/pipe.md" = lib.mkIf (!privateSops) {source = shared "pipe.md";};
+      ".local/share/meeting-notes/context.md".source = shared "context.md";
       ".local/share/meeting-notes/glossary.md" = lib.mkIf privateGlossary {
         source = config.lib.file.mkOutOfStoreSymlink "${homeDir}/${cfg.glossaryRepo}/pkgs/meeting-notes/glossary.md";
         force = true;

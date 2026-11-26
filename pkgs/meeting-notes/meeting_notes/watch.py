@@ -12,6 +12,7 @@ from pathlib import Path
 from . import asr as asr_module
 from . import chunks, state
 from . import cleanup as cleanup_module
+from . import context as context_module
 from . import diarize as diarize_module
 from . import glossary as glossary_module
 from . import notify as notify_module
@@ -42,8 +43,8 @@ NOTIFY_TITLE = "meeting-notes"
 LIVE_ACTIVE = ("running", "worker")
 
 
-def prompt(cfg):
-    return notes_prompt.render(cfg)
+def prompt(cfg, context_ids=()):
+    return notes_prompt.render(cfg, context_ids)
 
 
 def live_state(cfg):
@@ -420,7 +421,11 @@ class Watcher:
                 ready.append(mid)
             if not ready:
                 return False
-            result = self.run_notes(now)
+            deadline = self.clock() + timedelta(seconds=context_module.TIMEOUT)
+            for mid in ready[:NOTES_BATCH]:
+                self._context(mid, now, deadline)
+            with_context = [mid for mid in ready[:NOTES_BATCH] if context_module.exists(self.cfg, mid)]
+            result = self.run_notes(now, with_context)
             with state.locked(self.cfg.state_path) as st:
                 unfinished = [
                     mid
@@ -470,8 +475,48 @@ class Watcher:
             LOG.warning("fetch %s exited %s, see %s", mid, result.returncode, log)
         return result
 
-    def run_notes(self, now):
+    def run_notes(self, now, context_ids=()):
         name = opencode.run_name(stamp(now), self.ident())
+        return self._opencode(name, prompt(self.cfg, tuple(context_ids)), opencode.AGENT, NOTES_TIMEOUT)
+
+    def run_context(self, mid, now, timeout=context_module.TIMEOUT):
+        name = f"{opencode.run_name(stamp(now), self.ident())}-context-{mid}"
+        text = context_module.render(self.cfg, mid)
+        return self._opencode(name, text, context_module.AGENT, timeout)
+
+    def _context(self, mid, now, deadline):
+        if not context_module.configured(self.cfg):
+            LOG.info("no context command configured, notes of %s go on without context", mid)
+            return
+        if context_module.interrupted(self.cfg, mid):
+            LOG.warning("context run of %s was interrupted, discarding its partial context.md", mid)
+            context_module.discard(self.cfg, mid)
+        if context_module.exists(self.cfg, mid):
+            return
+        if context_module.failed(self.cfg, mid):
+            LOG.info("context of %s already failed, notes go on without context", mid)
+            return
+        remaining = int((deadline - self.clock()).total_seconds())
+        if remaining <= 0:
+            LOG.warning("context budget spent, notes of %s go on without context", mid)
+            return
+        context_module.begin(self.cfg, mid)
+        try:
+            result = self.run_context(mid, now, min(context_module.TIMEOUT, remaining))
+        except Exception:
+            LOG.exception("context run of %s failed, notes go on without context", mid)
+            context_module.finish(self.cfg, mid)
+            context_module.mark_failed(self.cfg, mid)
+            return
+        context_module.finish(self.cfg, mid)
+        if result.returncode:
+            LOG.warning("context run of %s exited %s, notes go on without context", mid, result.returncode)
+            context_module.mark_failed(self.cfg, mid)
+        elif not context_module.exists(self.cfg, mid):
+            LOG.warning("context run of %s wrote no context.md, notes go on without context", mid)
+            context_module.mark_failed(self.cfg, mid)
+
+    def _opencode(self, name, text, agent, timeout):
         runs = self.cfg.runs_dir
         log = runs / f"{name}.log"
         raw = runs / f"{name}.jsonl"
@@ -483,9 +528,9 @@ class Watcher:
         raw.unlink(missing_ok=True)
         try:
             result = self.run(
-                opencode.run_argv(self.cfg, title, prompt(self.cfg)),
+                opencode.run_argv(self.cfg, title, text, agent),
                 cwd=self.cfg.data_dir,
-                timeout=NOTES_TIMEOUT,
+                timeout=timeout,
                 log=raw,
             )
         finally:

@@ -1,6 +1,7 @@
 {
   services.meeting-notes = {
     backend = "native";
+    contextCommand = "costo-knowledge-query";
     model = "large-v3";
     live = true;
     liveMode = "worker";

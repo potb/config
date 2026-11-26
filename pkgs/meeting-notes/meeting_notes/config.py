@@ -242,6 +242,7 @@ class Config:
     ocr_gate_hold_seconds: int = 20
     ocr_gate_share_label: str = SHARE_LABEL
     ocr_gate_transcript_cue: str = TRANSCRIPT_CUE
+    context_command: str = ""
 
     @classmethod
     def from_env(cls, environ=os.environ):
@@ -273,6 +274,7 @@ class Config:
             ffmpeg=_str(environ, "MEETING_NOTES_FFMPEG", "ffmpeg"),
             opencode=_str(environ, "MEETING_NOTES_OPENCODE", "opencode"),
             notes_model=_str(environ, "MEETING_NOTES_NOTES_MODEL", "claude-agent/sonnet"),
+            context_command=_str(environ, "MEETING_NOTES_CONTEXT_COMMAND", ""),
             tesseract=_str(environ, "MEETING_NOTES_TESSERACT", "tesseract"),
             ocr_languages=_str(environ, "MEETING_NOTES_OCR_LANGUAGES", "eng+fra"),
             retention_days=_retention(environ, "MEETING_NOTES_RETENTION_DAYS", 7),

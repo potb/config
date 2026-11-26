@@ -48,6 +48,14 @@ and report "not fetched yet". Never run any command in the background.
   seen) when the captured window showed something else than the call, such as another
   tab, or was closed. There are no captures then, so `screen.txt` says nothing about
   that stretch: never read it as someone leaving or a screen share ending.
+- `context.md`, optional: a brief of what the company already knows about the participants
+  and the subjects, built before this run from a knowledge index. When
+  `work/<id>/context.md` does not exist, ignore everything about it in this file. It serves
+  to name speakers, spell names and terms, and link topics. It is **never a source of
+  meeting content**: everything under Décisions, Actions, Questions ouvertes, Discussions
+  and Contexte notable must have been said out loud. A name from its participant list
+  names a speaker label only when the transcript, `screen.txt` or the glossary confirms it
+  too; otherwise keep the label and write `(?)`.
 - `screens/`: captures of the call window (WebP, PNG for older runs), already read into
   `screen.txt`. Never open them: reading images is blocked, and the OCR text is the
   only screen input.
@@ -62,7 +70,8 @@ and report "not fetched yet". Never run any command in the background.
   and transcript (write `[aparté personnel]`).
 
 ## 2. Read the raw transcript
-Read `glossary.md`, `transcript.txt`, `screen.txt` and `meta.json`.
+Read `glossary.md`, `transcript.txt`, `screen.txt` and `meta.json`, and `context.md` when
+it exists.
 - **How it was made.** Each 30 s audio chunk of the mic (`me`) and of system audio
   (`others`) was transcribed separately and interleaved by time. So:
   - a word can be split across a chunk boundary (`remont` … `ent bien`): rejoin it.
@@ -149,6 +158,8 @@ equivalents for an English one), save as `<folder>/notes.md`:
 - **<topic>** : <Name> <position> ; <Name> <position>
 ## Contexte notable
 Numbers, prices, objections, quotes worth keeping (quotes verbatim in original language).
+## Liens avec l'existant
+- [HH:MM] <what was said> : <link with the context> (<source link>)
 
 ---
 _<app> | <start>-<end> | <minutes> min | Participants : Peïo, ... | meeting <id>_
@@ -158,6 +169,14 @@ In the transcript header and the notes footer, `<start>` and `<end>` are the `st
 hyphen. `<minutes>` is `end - start` from `meta.json`, rounded to the nearest whole minute:
 43 min 11 s gives 43, 43 min 59 s gives 44. Write these two lines in plain ASCII: `-` and
 `|`, never a long dash or a middle dot.
+**Liens avec l'existant**, only when `work/<id>/context.md` exists (otherwise leave the
+section out, header included): one bullet per link between what was said and the context:
+an earlier decision confirmed or changed, a ticket concerned, an earlier commitment
+followed up or still open. Each bullet carries the transcript time `[HH:MM]` of what was
+said and the source link from `context.md`. The subject of every bullet must have been said
+out loud, without exception: a link that you only infer from the context is not written.
+No link without a source, no meeting content that comes from the context alone.
+
 Tight, no filler, nothing that wasn't said. **Only what was said out loud**:
 `screen.txt` is there to name people and spell terms, not as a
 source of content. A fact that appears only on screen (a chat message, a document, code,

@@ -17,6 +17,7 @@ in
         (root + "/tests")
         (root + "/pipe.md")
         (root + "/judge.md")
+        (root + "/context.md")
         (root + "/opencode-guard.ts")
       ];
     };
@@ -34,7 +35,7 @@ in
     unittestFlags = ["-s" "tests" "-t" "."];
 
     postInstall = ''
-      install -Dm644 pipe.md judge.md opencode-guard.ts -t $out/share/meeting-notes
+      install -Dm644 pipe.md context.md judge.md opencode-guard.ts -t $out/share/meeting-notes
     '';
 
     meta = {

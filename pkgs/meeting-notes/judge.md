@@ -68,12 +68,19 @@ devaient faire, `glossary.md` donne les noms et les termes justes.
      suivi de `(?)` si le doute est réel, et un `others:<Nom>?` s'écrit toujours
      `<Nom> (?)`. Liste chaque réattribution sans indice fort avec son horodatage.
 
+5. Section « Liens avec l'existant » (présente seulement quand le runner avait un
+   `context.md`) : juge-la à part, en une ligne par runner : fondée (chaque lien cite une
+   heure `[HH:MM]` où le sujet a été dit et une source, et une puce sans heure ou dont le
+   sujet n'a pas été dit est signalée comme telle) et utile (elle relie la réunion à l'existant au lieu de répéter les
+   notes). Exclus ses puces des comptes PASS, OVERSTATED et INVENTED : un lien dont le
+   contenu de réunion n'a pas été dit se signale dans cette ligne, pas dans ces comptes.
+
 ## Rapport
 En français. Une section par réunion, une sous-section par runner, avec les listes
 ci-dessus. Puis un tableau final :
 
-| Réunion | Runner | PASS | OVERSTATED | INVENTED | Engagements manqués | Erreurs d'attribution | `[…]` injustifiés | Décisions sans citation | Discussions manquantes | Réattributions sans indice fort |
-|---|---|---|---|---|---|---|---|---|---|---|
+| Réunion | Runner | PASS | OVERSTATED | INVENTED | Engagements manqués | Erreurs d'attribution | `[…]` injustifiés | Décisions sans citation | Discussions manquantes | Réattributions sans indice fort | Liens avec l'existant |
+|---|---|---|---|---|---|---|---|---|---|---|---|
 
 Termine par une ligne par réunion : le runner que tu préfères et pourquoi, en une phrase.
 Ne parle ni de modèles ni de fournisseurs.
