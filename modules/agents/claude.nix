@@ -61,6 +61,11 @@
 
     mcpServers =
       {
+        agentmemory = {
+          type = "stdio";
+          command = "${pkgs.agentmemory}/bin/agentmemory";
+          args = ["mcp"];
+        };
         sentry = {
           type = "http";
           url = "https://mcp.sentry.dev/mcp";
@@ -108,6 +113,12 @@
         wrapProgram $out/bin/claude --run ${lib.escapeShellArg gatewayKeyExport} ${agentEnvFlags}
       '';
     };
+
+    claudeSkills = pkgs.runCommand "claude-skills" {} ''
+      cp -r ${withHomeDir "claude-skills-local" ./claude/skills} $out
+      chmod -R u+w $out
+      cp -r ${pkgs.agentmemory}/lib/node_modules/@agentmemory/agentmemory/plugin/skills/. $out/
+    '';
   in {
     home.packages = [
       claudeCode
@@ -123,7 +134,7 @@
 
     home.file.".claude/CLAUDE.md".source = ./claude/CLAUDE.md;
     home.file.".claude/skills" = {
-      source = withHomeDir "claude-skills" ./claude/skills;
+      source = claudeSkills;
       recursive = true;
     };
     home.file.".claude/workflows" = {
