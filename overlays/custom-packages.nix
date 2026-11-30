@@ -16,6 +16,7 @@
       else inputs.screenpipe-cli;
   };
   meeting-notes = final.callPackage ../pkgs/meeting-notes/package.nix {};
+  agentmemory = final.callPackage ../pkgs/agentmemory/package.nix {};
   ocrwrap = final.callPackage ../pkgs/ocrwrap/package.nix {};
   whisper-models = final.callPackage ../pkgs/whisper-models/models.nix {};
   meeting-notes-models = final.whisper-models;

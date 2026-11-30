@@ -28,6 +28,9 @@ sudo nixos-rebuild switch --flake .#kerberos
 Meeting notes (detection, recording, transcription) are described in
 [docs/meeting-notes.md](docs/meeting-notes.md).
 
+Persistent agent memory (agentmemory, shared by Claude Code and OpenCode) is
+described in [docs/agentmemory.md](docs/agentmemory.md).
+
 ### Format
 
 ```bash

@@ -1,6 +1,8 @@
 {lib, ...}: {
   nixpkgs.hostPlatform = lib.mkDefault "aarch64-darwin";
 
+  services.agentmemory.mode = "client";
+
   networking = {
     hostName = "nyx";
 
