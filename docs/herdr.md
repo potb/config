@@ -160,8 +160,7 @@ board watches comes from `~/.config/herdr-app/data/ship-repo.json`
 
 To add a secret, run `sops secrets/herdr.yaml`, add a key, and add a matching
 `sops.secrets.<key>.path` in that host module. Session tokens that a tool gets
-by signing in, such as Rakazo's in `~/.local/share/rakazo/session.json`, are
-state, not configuration, and stay out of Nix.
+by signing in are state, not configuration, and stay out of Nix.
 
 ## Claude sessions inside herdr-core
 
