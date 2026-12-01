@@ -3,7 +3,7 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, exec, home, theme, shared, setShared, setAgentOrder, window, layout } from "herdr";
+import { agents, terminals, panes, focused, spaces, run, exec, theme, shared, setShared, setAgentOrder, window, layout } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -103,11 +103,6 @@ export default class Agents extends View {
     this.migratingPins = new Set();
     this.roots = new Map();
     cx.timer.every(30000, (cx) => cx.notify());
-    const syncRakazo = (cx) => cx.spawn(async () => {
-      try { await exec(`${home()}/.local/share/fnm/aliases/default/bin/node`, [`${home()}/.config/herdr-app/tools/rakazo.mjs`, "sync"], { timeout: 60000 }); } catch {}
-    });
-    syncRakazo(cx);
-    cx.timer.every(300000, syncRakazo);
   }
 
   // Stamps agents whose state changed. Done and idle count as one: looking at a
