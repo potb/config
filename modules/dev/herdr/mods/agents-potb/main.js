@@ -3,7 +3,7 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, exec, theme, shared, setShared, setAgentOrder, window, layout } from "herdr";
+import { agents, terminals, panes, focused, spaces, run, exec, theme, shared, setShared, setAgentOrder, window, layout, settings } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -223,6 +223,10 @@ export default class Agents extends View {
   render(cx) {
     const t = theme();
     const collapsed = narrow();
+    const root = layout(), w = window();
+    const lightsTop = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
+      ? Math.ceil((root.traffic_lights[1] + 24) / (settings()?.zoom || 1))
+      : 0;
     const sort = sortOf();
     let list = agents();
     this.listed = new Map(list.map((a) => [a.address, a.status]));
@@ -426,7 +430,7 @@ export default class Agents extends View {
       .border_t(1)
       .border_color(t.border)
       .text_size(13)
-      .when(!collapsed, (el) => el.child(div().h(8).flex_none()))
+      .when(lightsTop > 0 || !collapsed, (el) => el.child(div().h(Math.max(lightsTop, collapsed ? 0 : 8)).flex_none()))
       .when(list.length === 0 && !collapsed, (el) =>
         el.child(div().px(12).text_size(12).text_color(t.muted).child("No agent status yet. Agents show up here when they report their status. Older versions and agents inside tmux may not.")),
       )

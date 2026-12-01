@@ -3,7 +3,7 @@
 herdr is the agent multiplexer, configured in `modules/dev/herdr.nix` through
 Home Manager's `programs.herdr`. `settings` is written as TOML to
 `~/.config/herdr/config.toml`. The `dev` set puts it, with herdr-app and its
-mods, on every host used for work: charon, kerberos and nyx.
+mods, on every host used for work: charon and kerberos.
 
 ## Theme
 
@@ -135,21 +135,100 @@ second. macOS has no such service yet: touch the link by hand there.
   link's place holds a plain folder. Layouts pick a renamed clone by name:
   `"toast": "toast-potb"` and `"terminal_menu": "menu-potb"` at the layout
   root, `"mod": "pane-potb"` in a pane header.
-- State that herdr-app writes (`data/`, `shared.json`, `view.json`,
-  `seen.json`, the `layouts/.state` folder) stays out of the repo. So do the
-  layouts, `keys.json` and `programs.json`, which herdr-app or the scripts
-  rewrite in place: an atomic rewrite replaces a link with a plain file.
+- State that herdr-app writes (`data/`, `shared.json` apart from its `layout`
+  key, `view.json`,
+  `window.json`, `windows.json`, `seen.json`, `installed.json`, `telemetry/`,
+  `frame/`, `update-notes*`, the `layouts/.state` folder) stays out of the
+  repo, and so does `programs.json`. The settings, keys, layout and theme
+  that are owned here are covered in the next section.
 - After `herdr-app check ~/.config/herdr-app/mods/<name>`, also look at the
   mod in the app. `herdr-app status` lists reload errors.
 
+### Settings, keys, layouts and themes (herdr-app)
+
+The herdr-app configuration in `~/.config/herdr-app` is declared in
+`modules/dev/herdr.nix` and applied on charon and kerberos. Each file gets the
+mechanism that survives the way herdr-app treats it, read from herdr-app's
+source (`src/settings.rs`, `src/keys.rs`, `src/mods.rs`, `src/persist.rs`).
+
+| File | How | Why |
+|------|-----|-----|
+| `settings.json` | `jq` merge at activation (`home.activation.herdrAppSettings`) | herdr-app rewrites it (zoom keys, Settings window, welcome screen) |
+| `shared.json`, `layout` key only | `jq` merge at activation, same script | herdr-app keeps its runtime state there; the active layout (`potb`) is the one key declared |
+| `keys.json` | link to `modules/dev/herdr/app/keys.json`, or `keys.darwin.json` on macOS | only read, rewritten only when missing or byte-identical to a shipped default |
+| `layouts/potb.json` | link to `modules/dev/herdr/app/layouts/potb.json` | personal layout, herdr-app never writes it |
+| `themes/catppuccin-latte.json` | link to `modules/dev/herdr/app/themes/catppuccin-latte.json` | personal theme, herdr-app never writes it |
+
+The links use `mkOutOfStoreSymlink` into this checkout, like the mods, so an
+edit through `~/.config/herdr-app` lands in the repo and herdr-app reloads it
+live. A store link would be read-only: herdr-app writes through links
+(`persist::write_atomic` resolves them first), so any write would fail.
+
+**settings.json.** herdr-app writes this file itself, so it is never a link.
+The module declares the keys in `appSettings` (`font`, `font_size`,
+`font_ligatures`, `ui_font`, `theme`) and activation deep-merges them over the
+existing file with `jq '. * $declared'`. Keys not declared, `zoom` included,
+stay herdr-app's: the zoom keys change `zoom`, and pinning it would reset the
+zoom on every switch. The file is rewritten only when the merge changes it.
+On kerberos `appSettings` also carries `option_as_alt = "left"` (see the
+keyboard section of [kerberos.md](kerberos.md#keyboard)). This is the only
+merge of `settings.json`: the keyboard module no longer has its own.
+
+The fonts are installed by the repo on both hosts: FiraCode Nerd Font
+(`nerd-fonts.fira-code`) and Inter (`inter`) come from `shared/fonts.nix`
+through Stylix (`modules/gui/theme.nix`), which puts them in `fonts.packages`.
+
+**keys.json.** The charon file is herdr-app's Linux default without the
+space bindings (`space.*`, `alt-<digit>`, `shift-f2`), the sidebar toggle
+(`ctrl-shift-b`) and the mod picker (`ctrl-shift-k`). On macOS herdr-app ships
+another default, `defaults/keys.macos.json`, built on `cmd` (copy is `cmd-c`,
+new tab `cmd-t`). Linking the charon file there would replace those with
+`ctrl-shift-*` keys, so kerberos gets `keys.darwin.json`: the macOS default
+with the same actions removed (`space.*`, `layout.toggle:sidebar`,
+`mod.open:picker`). A change to one platform's keys does not follow to the
+other: edit both files when it should.
+
+**Shipped layouts and themes are not declared.** `layouts/main.json`,
+`terminals.json`, `win98.json`, `win98.svg` and `themes/atom-one-dark.json`,
+`win98.json` were byte-identical to the copies herdr-app ships. herdr-app
+writes its shipped layouts on every start, and when one differs from what it
+last installed it renames the file to `<name>-edited.json`. A link there would
+be renamed away and the next switch would fail on the plain file in its place.
+Customise one by cloning it under another name, as `potb.json` is.
+
+**Bringing a change made in the app back to the repo.** For a linked file
+nothing is needed: the edit is already in the working tree, so review it and
+commit. For `settings.json`, a value changed in the Settings window lasts only
+until the next switch if its key is declared: copy it into `appSettings` in
+`modules/dev/herdr.nix`. A new key worth keeping goes there too. Compare with
+`jq -S . ~/.config/herdr-app/settings.json`. A new layout or theme goes in
+`modules/dev/herdr/app/` with a `home.file` link next to the others, then a
+switch. On that switch Home Manager moves the plain file it replaces to
+`<name>.backup` (`backupFileExtension`); the first switch with this module did
+the same for `keys.json`, `potb.json` and `catppuccin-latte.json` on charon.
+
 ### Credentials
 
-Mods and tools never hold credentials in the repo. A fixed key, such as the
-Linear API key that `tools/scan-ship.py` reads, is encrypted with sops in
-`secrets/herdr.yaml` for the age key in `~/.config/sops/age/keys.txt` (listed in
-`.sops.yaml`). On charon, `hosts/charon/modules/herdr-secrets.nix` has
-sops-nix decrypt it at login into the user runtime directory and link it to the
-path the script already reads (`~/.config/herdr-app/data/linear/key`).
+Mods and tools never hold credentials in the repo. Fixed keys are encrypted
+with sops in `secrets/*.yaml` for the age keys of charon and kerberos (both
+listed in `.sops.yaml`). `modules/dev/herdr-secrets.nix`, part of the `dev` set
+that both hosts select, declares them as Home Manager sops-nix secrets. At
+login (a systemd user service on charon, a launchd agent on the Mac) and at
+each switch, sops-nix decrypts them with `~/.config/sops/age/keys.txt` into its
+runtime directory and links each one to the path the tool already reads:
+
+| Secret | sops file and key | Path under `~/.config/herdr-app/data/` | Read by |
+|---|---|---|---|
+| `linear-key` | `secrets/herdr.yaml`, `linear-key` | `linear/key` | `tools/scan-ship.py` |
+| `herdr-ship-repo` | `secrets/private.yaml`, `ship-repo` | `ship-repo.json` | `tools/scan-ship.py` |
+| `ai-spend-openrouter-key` | `secrets/herdr.yaml`, `openrouter-key` | `ai-spend/openrouter.key` | `tools/ai-spend.mjs` |
+| `ai-spend-vercel-key` | `secrets/herdr.yaml`, `vercel-ai-key` | `ai-spend/vercel.key` | `tools/ai-spend.mjs`, OpenCode, agentmemory in client mode |
+
+The links and the decrypted files belong to `potb`, since the Home Manager
+module runs as the user. The two ai-spend keys have mode `0600`, which is what
+`ai-spend.mjs` sets on them anyway. `vercel-ai-key` is the same AI Gateway key
+that agentmemory reads on charon (`agentmemory-gateway-key`), so the file holds
+one key under two secret names.
 
 The `claude` and `opencode` commands are wrappers that read the Vercel key into
 `AI_GATEWAY_API_KEY` when it is not already set, then start the agent. The
@@ -160,15 +239,66 @@ also set, as defaults the caller can override, the variables of
 git-crypt because the names point at private work.
 
 Mods and tools do not name the owner's work either. The repository the ship
-board watches comes from `~/.config/herdr-app/data/ship-repo.json`
-(`{"repo": "<owner>/<name>", "dir": "<local clone>"}`), the `ship-repo` key of
-`secrets/private.yaml`, decrypted by the same host module. Without it
+board watches comes from `ship-repo.json`
+(`{"repo": "<owner>/<name>", "dir": "<local clone>"}`). Without it
 `scan-ship.py` prints `{"ok": false, ...}`. See the Private data section of
 [meeting-notes.md](meeting-notes.md) to edit it.
 
-To add a secret, run `sops secrets/herdr.yaml`, add a key, and add a matching
-`sops.secrets.<key>.path` in that host module. Session tokens that a tool gets
-by signing in are state, not configuration, and stay out of Nix.
+**Files placed by hand.** Before this module, `openrouter.key` and `vercel.key`
+were plain files on charon. sops-nix replaces a regular file at a secret's path
+with its link (`createSymlink` in `sops-install-secrets` removes whatever is
+there), so the first switch needs no manual step. The values in sops are byte
+for byte the ones those files held, so nothing is lost. To keep a copy anyway,
+move the files aside before the switch.
+
+To add a secret, run `sops set secrets/herdr.yaml '["<key>"]' "$(jq -Rs . < <file>)"`
+so the value never reaches the terminal, then add a matching entry in
+`modules/dev/herdr-secrets.nix`. Check it with
+`sops -d --extract '["<key>"]' secrets/herdr.yaml | cmp -s - <file>`.
+
+**vercel CLI.** `ai-spend.mjs` takes the newest `vercel` from fnm's Node
+versions, then the first one on `PATH`. nixpkgs has no Vercel CLI, so
+`modules/dev/vercel.nix` builds the `vercel` npm package with `buildNpmPackage`
+from the lockfile in `modules/dev/vercel/`, and both hosts get it in
+`/etc/profiles/per-user/potb/bin`, which is on herdr-app's `PATH`. Its `bin`
+entries link straight to `dist/vc.js`, because `ai-spend.mjs` resolves the path
+with `realpathSync` and runs it with its own `node`: a shell wrapper would not
+load. Install scripts are skipped (`--ignore-scripts`): the only binary that
+runs comes prebuilt in the platform's `@vercel/vc-native-*` package. To update, change the version in
+`modules/dev/vercel/package.json` and in `vercel.nix`, run
+`npm install --package-lock-only --ignore-scripts` there, and replace
+`npmDepsHash` with the hash the build reports. Without any `vercel`, the mod
+shows "vercel CLI missing".
+
+Since 68, `dist/vc.js` is a launcher that runs the prebuilt binary of the
+platform's `@vercel/vc-native-*` package. On NixOS that binary loads through
+`programs.nix-ld`. The JavaScript CLI, `@vercel/cli-support`, and its whole
+dependency tree are only installed on platforms without a native binary, so
+they are absent from both hosts, but they stay in the lockfile and Dependabot
+reports them. The `overrides` in `package.json` lift those dependencies to the
+newest release of the major each parent declares, for `tar`, `path-to-regexp`,
+`minimatch`, `zod`, `smol-toml`, `js-yaml` and `ajv`. `tar` stays on 7: tar 8
+breaks the stream `extract` that `@vercel/fun` uses. Keying an override by
+major (`tar@7`) keeps a parent on another major out of its reach. `undici` is
+the one override that crosses a major, from 5 to 6, and only under
+`@vercel/cli-support` and `@vercel/node`, which pin 5.x copies:
+`@vercel/node` uses only `request` and `Headers`, which undici 6 still
+exports, `@vercel/cli-support` bundles its own copy and never loads it, and
+the change drops the `@fastify/busboy` that only undici 5 pulls in. `npm
+audit` still reports the advisories that only tar 8, minimatch 11 and glob 14
+fix, since moving to those majors would break their parents. On a version bump, check each
+override against the new lockfile and drop the ones the release has caught up
+with.
+
+**Sign-ins that stay interactive.** Session tokens that a tool gets by signing
+in are state, not configuration, and stay out of Nix. On a new machine, and on
+the Mac today, run once:
+
+- `gh auth login`, for the pull requests that `scan-ship.py` lists.
+- `claude auth login`, for the claude-usage mod (credentials go to the
+  keychain on macOS).
+- `vercel login`, for the spend figures of ai-spend: `vercel metrics` uses the
+  CLI session, while the key above only reads the balance.
 
 ## Claude sessions inside herdr-core
 

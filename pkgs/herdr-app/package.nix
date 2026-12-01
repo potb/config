@@ -20,7 +20,7 @@ else
       app=$out/Applications/Herdr.app
       mkdir -p $app/Contents/MacOS $app/Contents/Resources $out/bin
 
-      cp ${herdr-app}/bin/.herdr-app-wrapped $app/Contents/MacOS/herdr-app
+      cp ${herdr-app}/Applications/Herdr.app/Contents/MacOS/.Herdr-wrapped $app/Contents/MacOS/herdr-app
 
       substitute ${./launcher.sh} $app/Contents/MacOS/Herdr \
         --subst-var-by bash ${bash} \

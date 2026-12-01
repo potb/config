@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+
+unlocked=$(git config --get filter.git-crypt.smudge || true)
+failed=0
+
+prefix() {
+  { git cat-file "$@" || true; } | head -c 9 | tr '\0' '@'
+}
+
+while IFS= read -r path; do
+  if [ "$(prefix blob ":$path")" != "@GITCRYPT" ]; then
+    echo "not sealed by git-crypt: $path" >&2
+    failed=1
+  elif [ -n "$unlocked" ] && [ "$(prefix --filters ":$path")" = "@GITCRYPT" ]; then
+    echo "sealed twice by git-crypt: $path" >&2
+    failed=1
+  fi
+done < <(git ls-files -z | xargs -0 git check-attr filter -- | sed -n 's/: filter: git-crypt$//p')
+
+exit "$failed"

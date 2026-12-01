@@ -12,6 +12,42 @@
     mods = builtins.attrNames (lib.filterAttrs (_: type: type == "directory") (builtins.readDir ./herdr/mods));
     link = path: config.lib.file.mkOutOfStoreSymlink "${checkout}/${path}";
 
+    appSettings =
+      {
+        font = "FiraCode Nerd Font";
+        font_size = 16.0;
+        font_ligatures = false;
+        ui_font = "Inter";
+        theme = "catppuccin-latte";
+      }
+      // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+        option_as_alt = "left";
+      };
+    appSettingsFile = pkgs.writeText "herdr-app-settings.json" (builtins.toJSON appSettings);
+    appSharedFile = pkgs.writeText "herdr-app-shared.json" (builtins.toJSON {layout = "potb";});
+    appKeys =
+      if pkgs.stdenv.hostPlatform.isDarwin
+      then "app/keys.darwin.json"
+      else "app/keys.json";
+
+    mergeAppJson = pkgs.writeShellScript "herdr-app-merge-json" ''
+      set -euo pipefail
+
+      target=$1
+      declared=$2
+      mkdir -p "$(dirname "$target")"
+
+      if [ ! -e "$target" ]; then
+        printf '{}\n' > "$target"
+      fi
+
+      merged=$(${lib.getExe pkgs.jq} --slurpfile declared "$declared" '. * $declared[0]' "$target")
+
+      if [ "$merged" != "$(cat "$target")" ]; then
+        printf '%s\n' "$merged" > "$target"
+      fi
+    '';
+
     reloadOnEdit = pkgs.writeShellApplication {
       name = "herdr-mods-reload";
       runtimeInputs = [pkgs.inotify-tools pkgs.coreutils];
@@ -41,10 +77,18 @@
         mods)
       // {
         ".config/herdr-app/tools".source = link "tools";
+        ".config/herdr-app/keys.json".source = link appKeys;
+        ".config/herdr-app/layouts/potb.json".source = link "app/layouts/potb.json";
+        ".config/herdr-app/themes/catppuccin-latte.json".source = link "app/themes/catppuccin-latte.json";
         ".config/herdr-app/CLAUDE.md".source = ./herdr/herdr-app-agents.md;
         ".claude/skills/herdr".source = skill;
         ".config/opencode/skills/herdr".source = skill;
       };
+
+    home.activation.herdrAppSettings = lib.hm.dag.entryAfter ["writeBoundary"] ''
+      run ${mergeAppJson} ${lib.escapeShellArg "${appHome}/settings.json"} ${appSettingsFile}
+      run ${mergeAppJson} ${lib.escapeShellArg "${appHome}/shared.json"} ${appSharedFile}
+    '';
 
     programs.zsh.initContent = ''
       if [[ -n $HC_RUNTIME && -n $CLAUDE_PID ]] && ! kill -0 "$CLAUDE_PID" 2>/dev/null; then

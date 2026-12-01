@@ -3,6 +3,9 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+./scripts/check-git-crypt
+echo "ok git-crypt"
+
 attr_names() {
   nix eval --json "$1" --apply 'builtins.attrNames' \
     | python3 -c 'import json,sys
@@ -11,10 +14,6 @@ for name in json.load(sys.stdin):
 }
 
 for host in $(attr_names '.#nixosConfigurations'); do
-  if [ "$host" = kerberos ] && [ "$(hostname)" != kerberos ]; then
-    echo "skip nixosConfigurations.$host: evaluates only on kerberos, see docs/kerberos.md" >&2
-    continue
-  fi
   nix eval --raw ".#nixosConfigurations.$host.config.system.build.toplevel.drvPath" >/dev/null
   echo "ok nixosConfigurations.$host"
 done
