@@ -1,9 +1,9 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { readTextFile, theme, run, exec, notify } from "herdr";
+import { readTextFile, theme, run, exec, notify, home, window } from "herdr";
 
-const DIR = "/home/potb/.config/herdr-app/data/ship-core/";
-const TOOLS = "/home/potb/.config/herdr-app/tools/";
+const DIR = `${home()}/.config/herdr-app/data/ship-core/`;
+const TOOLS = `${home()}/.config/herdr-app/tools/`;
 const SHIP_EVERY = 90000, LINEAR_EVERY = 180000, SLACK = 8000, SCAN_TIMEOUT = 60000;
 const HEADER_H = 41;
 const BORDER = 1;
@@ -26,7 +26,7 @@ async function load(name) {
   } catch { return null; }
 }
 
-const openUrl = (url) => { if (url) exec("xdg-open", [url]).catch(() => {}); };
+const openUrl = (url) => { if (url) exec(window()?.platform === "macos" ? "open" : "xdg-open", [url]).catch(() => {}); };
 const age = (h) => (h >= 48 ? `${Math.round(h / 24)}d` : h >= 1 ? `${Math.round(h)}h` : `${Math.max(1, Math.round(h * 60))}m`);
 const shortTitle = (s) => String(s ?? "").replace(/^[a-z]+(\([^)]*\))?!?:\s*/i, "");
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;

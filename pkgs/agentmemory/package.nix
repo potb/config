@@ -25,6 +25,7 @@
         worker = "x86_64-unknown-linux-gnu";
         stateHash = "sha256-3L4tv1GAm+RVNhQhYl/D8HmVxexhA+jeQr9BgwtR5h0=";
         httpHash = "sha256-95WfkDkjOCUemgh7K8AE2aUyBOx7COnZE/jinw77RWk=";
+        nodeModulesHash = "sha256-1t5Xg3GN+FN0u6t3y/b6aP8kOTtT04Kkbv/Lf54PjZM=";
       };
       aarch64-linux = {
         engine = "aarch64-unknown-linux-gnu";
@@ -32,6 +33,7 @@
         worker = "aarch64-unknown-linux-gnu";
         stateHash = "sha256-ETJ65c7QQTmzKK+5csPGdiVAFDMAxIBS7sq2Fa4o8dM=";
         httpHash = "sha256-tu8tzmUuOlYYta1wm8v1IZ8Q9ilwx2cB5ZK7lu3t2sQ=";
+        nodeModulesHash = "sha256-1t5Xg3GN+FN0u6t3y/b6aP8kOTtT04Kkbv/Lf54PjZM=";
       };
       aarch64-darwin = {
         engine = "aarch64-apple-darwin";
@@ -39,6 +41,7 @@
         worker = "aarch64-apple-darwin";
         stateHash = "sha256-KEox6pMXaZY7eUhKjrTDmKNqanCfTOI7AShpnTgOjB0=";
         httpHash = "sha256-iUjnX3GcOqfbD6LRzBWo4eey9yPR0JQLLUBtZIUsAIk=";
+        nodeModulesHash = "sha256-y3cUe6qB66eFFKJvmaDIN+cQ1wr0Fww+mdHZlDkPo+Y=";
       };
     }
     .${
@@ -162,7 +165,7 @@
     '';
 
     outputHashMode = "recursive";
-    outputHash = "sha256-1t5Xg3GN+FN0u6t3y/b6aP8kOTtT04Kkbv/Lf54PjZM=";
+    outputHash = target.nodeModulesHash;
 
     meta = {
       description = "Node dependencies of agentmemory";

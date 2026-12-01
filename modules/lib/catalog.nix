@@ -57,21 +57,6 @@
     };
   };
 
-  _1password-cli = {
-    defaultChannel = {
-      linux = "nixpkgs";
-      darwin = "homebrew-cask";
-    };
-
-    channels = {
-      nixpkgs = {
-        available = pkgs._1password-cli.meta.available or true;
-        home.home.packages = [pkgs._1password-cli];
-      };
-      homebrew-cask.darwin.homebrew.casks = ["1password-cli"];
-    };
-  };
-
   slack = {
     defaultChannel = {
       linux = "nixpkgs";

@@ -168,21 +168,14 @@ only), so charon reads the key from `secrets/herdr.yaml`:
 services.agentmemory.gatewayKeyFromSops = true;
 ```
 
-kerberos and nyx fall back to the runtime file the ai-spend tool already uses,
-`~/.config/herdr-app/data/ai-spend/vercel.key`. To move them onto sops too:
+kerberos, the Mac, decrypts no sops secret at runtime by choice. It runs
+agentmemory in client mode and falls back to the runtime file the ai-spend tool
+already uses, `~/.config/herdr-app/data/ai-spend/vercel.key`.
 
-1. Create or find an age key on each machine, for a NixOS host key with
-   `ssh-keygen -y -f /etc/ssh/ssh_host_ed25519_key | nix run nixpkgs#ssh-to-age`,
-   for macOS with `nix run nixpkgs#age-keygen -y -o - ~/.config/sops/age/keys.txt`.
-2. Add both recipients to `.sops.yaml`.
-3. Re-encrypt: `nix run nixpkgs#sops -- updatekeys secrets/herdr.yaml`.
-4. Set `services.agentmemory.gatewayKeyFromSops = true` in
-   `hosts/kerberos/modules/agentmemory.nix` and
-   `hosts/nyx/modules/agentmemory.nix`.
-
-The key never lands in `~/.agentmemory/.env`. The start script that systemd
-runs as `ExecStart` and launchd runs on nyx reads the configured file, exports
-`OPENAI_API_KEY` and `OPENAI_EMBEDDING_API_KEY`, then execs `agentmemory`.
+The key never lands in `~/.agentmemory/.env`. The start script, which systemd
+runs as `ExecStart` and launchd runs on a darwin server, reads the configured
+file, exports `OPENAI_API_KEY` and `OPENAI_EMBEDDING_API_KEY`, then execs
+`agentmemory`.
 Process environment wins over `.env`, so the server and the workers it spawns
 see the key while the config file stays secret-free. A missing key file leaves
 the server running without an LLM, so capture and keyword recall still work.

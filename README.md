@@ -7,8 +7,7 @@ Personal NixOS and nix-darwin configuration for my machines.
 | Host | System | Description |
 |------|--------|-------------|
 | `charon` | x86_64-linux | NixOS workstation, game troubleshooting see [docs/gaming.md](docs/gaming.md) |
-| `kerberos` | aarch64-linux | NixOS on Asahi, MacBook Pro M1 Pro, see [docs/kerberos.md](docs/kerberos.md) |
-| `nyx` | aarch64-darwin | macOS (Apple Silicon), keyboard see [docs/nyx-keyboard.md](docs/nyx-keyboard.md) |
+| `kerberos` | aarch64-darwin | macOS, MacBook Pro M1 Pro, see [docs/kerberos.md](docs/kerberos.md) |
 
 ## Usage
 
@@ -18,11 +17,8 @@ Personal NixOS and nix-darwin configuration for my machines.
 # NixOS (charon)
 nh os switch .
 
-# macOS (nyx)
-darwin-rebuild switch --flake .#nyx    # see Setup for the first run
-
-# kerberos, which must build on kerberos: see docs/kerberos.md
-sudo nixos-rebuild switch --flake .#kerberos
+# macOS (kerberos), see Setup for the first run
+nh darwin switch . -H kerberos
 ```
 
 Meeting notes (detection, recording, transcription) are described in
@@ -43,6 +39,11 @@ nix fmt
 nix flake check
 ```
 
+`scripts/flake-check`, which the pre-commit hook runs, also evaluates every
+host's system `drvPath` and runs `scripts/check-git-crypt`. That script fails
+when a file under the git-crypt filter is committed in clear or, in an
+unlocked checkout, sealed twice.
+
 ## Structure
 
 ```
@@ -59,15 +60,12 @@ nix flake check
 │   ├── desktop-apps/      # Applications a human opens to get work done
 │   ├── leisure/           # Applications a human opens for fun
 │   ├── workstation/       # Desk machine: external monitors, always on mains
-│   ├── laptop/            # Battery, internal panel, a lid that closes
 │   ├── dev/               # Builds software
 │   ├── containers/        # Runs containers
 │   ├── agents/            # Runs the coding agents
 │   ├── tailscale/         # Joins the tailnet
 │   ├── exit-node/         # Offers itself as an exit node
-│   ├── exit-node-client/  # Egress through an exit node, with fallback
 │   ├── lan/               # Reachable on the LAN and not beyond
-│   ├── hardened/          # Exposed to the internet
 │   ├── darwin/            # macOS only
 │   └── lib/               # The package catalog and its channel resolver
 ├── shared/                # Cross-platform odds and ends
@@ -77,20 +75,20 @@ nix flake check
 ```
 
 A trait answers "does this machine do X", never "is this machine a Y". Hosts
-compose them, so `charon` and `kerberos` visibly share `base` and `linux`
-and differ only in what they additionally do:
+compose them, so `charon` and `kerberos` visibly share `base`, `gui`,
+`desktop-apps`, `leisure`, `dev`, `containers`, `agents`, `lan` and
+`tailscale`, and differ only in that `charon` adds `linux`, `workstation` and
+`exit-node` where `kerberos` adds `darwin`:
 
 | Host | Traits |
 |------|--------|
 | `charon` | base linux gui desktop-apps leisure workstation dev containers agents lan tailscale exit-node |
-| `kerberos` | base linux gui desktop-apps laptop dev agents lan tailscale exit-node |
-| `nyx` | base gui desktop-apps dev containers agents lan tailscale darwin |
+| `kerberos` | base gui desktop-apps leisure dev containers agents lan tailscale darwin |
 
 Every trait evaluates on its own. Those that would otherwise need a secrets
 backend declare their own option with a working default instead, so `tailscale`
-enables without an auth key and `hardened` keeps its firewall without demanding
-a password hash. Adding a trait to a host is a one-word change, never a
-prerequisite hunt.
+enables without an auth key. Adding a trait to a host is a one-word change,
+never a prerequisite hunt.
 
 Traits split by platform where the platforms share nothing: `gui/linux` is a
 Wayland stack and `gui/darwin` is a tiling window manager, and the loader picks
@@ -149,11 +147,11 @@ point of reading a host's trait list to know what it runs.
 Two mistakes fail during evaluation rather than at build time or silently.
 Naming a channel a package does not offer reports the ones it does, and
 choosing `nixpkgs` where nixpkgs has no build for the host's architecture says
-so, which is why kerberos declines Slack by name instead of relying on an
-`isx86_64` guard it would be easy to misread. Each recipe states its own
-availability rather than the resolver inferring it from the package name, since
-a catalog key and a nixpkgs attribute need not match: `qwerty-fr` is
-`pkgs.qwertyFr`.
+so, which is why an aarch64-linux machine would decline Slack by name instead
+of relying on an `isx86_64` guard it would be easy to misread. Each recipe
+states its own availability rather than the resolver inferring it from the
+package name, since a catalog key and a nixpkgs attribute need not match:
+`qwerty-fr` is `pkgs.qwertyFr`.
 
 Adding a channel means adding a key to a catalog entry. The resolver enumerates
 whatever is there, so it needs no change to learn about one.
@@ -177,66 +175,117 @@ lefthook install
 
 ### Bootstrapping a Mac
 
-Install Determinate Nix first, because the Darwin configuration is written
-against its module rather than nix-darwin's own Nix management:
+These steps take a freshly installed Mac to a working `kerberos`, in order.
 
-```bash
-curl -fsSL https://install.determinate.systems/nix | sh -s -- install --determinate
-```
+1. Remove the nodes earlier installs of this Mac left in the Tailscale admin
+   console, under its old and current names, so the new install can take the
+   `kerberos` name on the tailnet.
 
-The flake is written with pipe operators, which are still an experimental
-feature and are only enabled by the configuration this command is about to
-install. Pass them through the environment for that first run, since
-`darwin-rebuild` overrides the equivalent command-line flag:
+2. Install the command line developer tools:
 
-```bash
-sudo env NIX_CONFIG="extra-experimental-features = pipe-operators" \
-  nix run nix-darwin#darwin-rebuild -- switch --flake .#nyx
-```
+   ```bash
+   xcode-select --install
+   ```
 
-Afterwards `nh darwin switch . -H nyx` is enough. A few files the
-installers or earlier hand-written setup wrote have to be moved out of the way
-the first time, because nix-darwin and Home Manager refuse to overwrite content
-they do not recognise.
+3. Install Determinate Nix. The Darwin configuration is written against its
+   module rather than nix-darwin's own Nix management:
 
-Determinate Nix leaves `/etc/nix/nix.custom.conf` behind with only its own
-comment header. The Determinate nix-darwin module generates that same file from
-`determinateNix.customSettings`, so nix-darwin stops the first activation until
-the old copy has been preserved:
+   ```bash
+   curl -fsSL https://install.determinate.systems/nix | sh -s -- install --determinate
+   ```
 
-```bash
-sudo mv /etc/nix/nix.custom.conf /etc/nix/nix.custom.conf.before-nix-darwin
-```
+4. Clone this repository over HTTPS, since no SSH key exists yet:
 
-The standalone Homebrew installer leaves `/etc/paths.d/homebrew`, which macOS
-`path_helper` reads before the Nix profile path. If it stays there, tools this
-flake declares can still resolve to Homebrew copies with the same name:
+   ```bash
+   git clone https://github.com/potb/config ~/projects/potb/config
+   ```
 
-```bash
-sudo mv /etc/paths.d/homebrew /etc/paths.d/homebrew.before-nix-darwin
-```
+5. Create the machine's age key, then keep a backup of the private key outside
+   the Mac:
 
-A hand-written `~/.ssh/config` gets the same treatment once Home Manager owns
-SSH client configuration. Move it aside before switching so the generated host
-blocks from `modules/base/ssh-daemon.nix` and `modules/lan/ssh-lan.nix` can be
-installed without clobbering local content:
+   ```bash
+   mkdir -p ~/.config/sops/age
+   nix shell nixpkgs#age -c age-keygen -o ~/.config/sops/age/keys.txt
+   ```
 
-```bash
-mv ~/.ssh/config ~/.ssh/config.before-home-manager
-```
+6. `.sops.yaml` already lists kerberos as a recipient (the `&kerberos` anchor
+   under `keys`, `*kerberos` under `key_groups.age`). Skip this step when the
+   restored key prints that same public key. Only when the Mac's age key is
+   new, replace the `&kerberos` value on charon with the new public key,
+   re-encrypt, then commit and push:
 
-Other Determinate installer shell files in `/etc`, such as `/etc/zshrc`,
-`/etc/zshenv`, `/etc/zprofile`, and `/etc/bashrc`, do not need this treatment.
-nix-darwin already knows their installer hashes and replaces them during
-activation.
+   ```bash
+   nix run nixpkgs#sops -- updatekeys -y secrets/*.yaml
+   ```
 
-Secrets are read from `~/.secrets` at runtime rather than through the
-configuration, so they never reach the world-readable Nix store. Copy the
-ones the machine needs across:
+7. On the Mac, pull and unlock the private files before any switch:
 
-```bash
-scp ~/.secrets/gemini-api-key nyx:~/.secrets/
-```
+   ```bash
+   git pull
+   SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt scripts/private-data unlock
+   ```
+
+8. Move the installer's `/etc/nix/nix.custom.conf` aside. Determinate Nix
+   leaves it behind with only its own comment header, and the Determinate
+   nix-darwin module generates the same file from
+   `determinateNix.customSettings`, so the first activation stops until the
+   old copy is out of the way:
+
+   ```bash
+   sudo mv /etc/nix/nix.custom.conf /etc/nix/nix.custom.conf.before-nix-darwin
+   ```
+
+   Other Determinate installer files in `/etc`, such as `/etc/zshrc`,
+   `/etc/zshenv`, `/etc/zprofile` and `/etc/bashrc`, need no such move:
+   nix-darwin knows their installer hashes and replaces them.
+
+9. Run the first switch. The flake uses pipe operators, which are still
+   experimental and only enabled by the configuration about to be installed,
+   so pass them through the environment, since `darwin-rebuild` overrides the
+   equivalent command-line flag:
+
+   ```bash
+   sudo env NIX_CONFIG="extra-experimental-features = pipe-operators" \
+     nix run nix-darwin#darwin-rebuild -- switch --flake .#kerberos
+   ```
+
+10. Create the Mac's SSH key with a passphrase, store the passphrase in the
+    macOS keychain, and add the public key to GitHub:
+
+    ```bash
+    ssh-keygen -t ed25519 -C potb@kerberos -f ~/.ssh/id_ed25519
+    ssh-add --apple-use-keychain ~/.ssh/id_ed25519
+    cat ~/.ssh/id_ed25519.pub
+    ```
+
+    If the public key differs from the `kerberos` entry of `shared/keys.nix`,
+    replace that entry on charon, commit, push and run `nh os switch .` there,
+    so charon authorises the Mac. Back on the Mac:
+
+    ```bash
+    git remote set-url origin git@github.com:potb/config.git
+    git pull
+    ```
+
+11. Join the tailnet with `tailscale up` from the Tailscale app.
+
+12. Create `~/.config/agentmemory/client.env` with `AGENTMEMORY_URL` and
+    `AGENTMEMORY_SECRET`, so the agents reach the agentmemory server on charon.
+    See [docs/agentmemory.md](docs/agentmemory.md#several-machines).
+
+13. Sign in the tools behind the herdr-app mods, whose keys sops already
+    provides: `gh auth login`, `claude auth login` and `vercel login`. See
+    [docs/herdr.md](docs/herdr.md#credentials).
+
+14. Grant the macOS permissions activation cannot: Accessibility for
+    AeroSpace, Karabiner, Raycast and LinearMouse, approval of the Karabiner
+    driver extension, and Full Disk Access where a tool asks for it.
+
+15. Install the git hooks:
+
+    ```bash
+    lefthook install
+    ```
 
 ## Firmware updates (charon)
 

@@ -1,5 +1,5 @@
 {
-  description = "NixOS and nix-darwin configuration for charon, kerberos and nyx";
+  description = "NixOS and nix-darwin configuration for charon and kerberos";
 
   inputs = {
     nixpkgs = {
@@ -32,11 +32,6 @@
 
     nh = {
       url = "github:nix-community/nh";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-
-    nix-rosetta-builder = {
-      url = "github:cpick/nix-rosetta-builder";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -113,11 +108,6 @@
       url = "file+https://registry.npmjs.org/@screenpipe/cli-darwin-arm64/0.4.58";
       flake = false;
     };
-
-    nixos-apple-silicon = {
-      url = "github:nix-community/nixos-apple-silicon/1bf1838b982768c3ece6d719f03e13b9f7408e6d";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
   };
 
   outputs = {
@@ -125,7 +115,6 @@
     nixpkgs,
     home-manager,
     nix-darwin,
-    nix-rosetta-builder,
     nix-homebrew,
     disko,
     ...
@@ -134,7 +123,6 @@
     systems = [
       "x86_64-linux"
       "aarch64-darwin"
-      "aarch64-linux"
     ];
     forAllSystems = nixpkgs.lib.genAttrs systems;
     lib = nixpkgs.lib;
@@ -286,14 +274,11 @@
       desktop-apps = ./modules/desktop-apps;
       leisure = ./modules/leisure;
       workstation = ./modules/workstation;
-      laptop = ./modules/laptop;
       dev = ./modules/dev;
       containers = ./modules/containers;
       agents = ./modules/agents;
       tailscale = ./modules/tailscale;
       exit-node = ./modules/exit-node;
-      exit-node-client = ./modules/exit-node-client;
-      hardened = ./modules/hardened;
       lan = ./modules/lan;
       darwin = ./modules/darwin;
     };
@@ -431,8 +416,10 @@
           );
 
         aliases = {
+          karabiner-elements = ["karabiner-elements"];
+          raycast = ["raycast"];
+          linearmouse = ["linearmouse"];
           ghostty = ["ghostty" "ghostty-bin"];
-          "1password-cli" = ["_1password-cli" "1password-cli"];
           google-chrome = ["google-chrome"];
           slack = ["slack"];
           spotify = ["spotify"];
@@ -482,71 +469,35 @@
           touch $out
         '';
 
-      kerberos-offhost = let
-        pkgs = nixpkgs.legacyPackages.${system};
-
-        stubFirmware = {
-          lib,
-          pkgs,
-          ...
-        }: {
-          hardware.asahi.peripheralFirmwareDirectory =
-            lib.mkForce
-            (pkgs.runCommand "stub-vendor-firmware" {} "mkdir -p $out; touch $out/firmware.cpio");
-        };
-
-        kerberos =
-          (self.nixosConfigurations.kerberos.extendModules {
-            modules = [stubFirmware];
-          })
-          .config;
-
-        unavailable = packages:
-          map (p: p.name or "<unnamed>") (
-            builtins.filter (p: !(p.meta.available or true)) packages
-          );
-
-        acknowledgedUpstreamWarnings = [];
-
-        containsLiteral = needle: haystack:
-          builtins.length (builtins.split (lib.escapeRegex needle) haystack) > 1;
-
-        acknowledged = warning:
-          builtins.any (a: containsLiteral a.match warning) acknowledgedUpstreamWarnings;
-
-        staleAcknowledgements =
-          builtins.filter (
-            a: !(builtins.any (containsLiteral a.match) kerberos.warnings)
+      ssh-identities = let
+        hosts = self.nixosConfigurations // self.darwinConfigurations;
+        blind = name: host: let
+          settings = host.config.home-manager.users.potb.programs.ssh.settings;
+          data = block: (settings.${block} or {data = {};}).data;
+        in
+          lib.optional (
+            (data "github.com").IdentitiesOnly or false
+            && !((data "github.com") ? IdentityFile || (data "*") ? IdentityFile)
           )
-          acknowledgedUpstreamWarnings;
-
-        problems =
-          map (a: "assertion: ${a.message}") (
-            builtins.filter (a: !a.assertion) kerberos.assertions
-          )
-          ++ map (w: "warning: ${w}") (
-            builtins.filter (w: !(acknowledged w)) kerberos.warnings
-          )
-          ++ map (
-            a: "stale acknowledgement, upstream fixed ${a.match}, drop it from flake.nix: ${a.reason}"
-          )
-          staleAcknowledgements
-          ++ map (n: "no aarch64-linux build: ${n}") (
-            unavailable kerberos.home-manager.users.potb.home.packages
-            ++ unavailable kerberos.environment.systemPackages
-            ++ unavailable kerberos.fonts.packages
-          );
+          "${name}: github.com sets IdentitiesOnly without an IdentityFile";
+        problems = builtins.concatLists (lib.mapAttrsToList blind hosts);
       in
         if problems != []
-        then
-          throw ''
-            nixosConfigurations.kerberos:
-              ${lib.concatStringsSep "\n  " problems}
-          ''
-        else
-          pkgs.runCommand "kerberos-offhost-check" {
-            evaluated = builtins.unsafeDiscardStringContext kerberos.system.build.toplevel.drvPath;
-          } "echo \"$evaluated\" > $out";
+        then throw (lib.concatStringsSep "\n" problems)
+        else nixpkgs.legacyPackages.${system}.runCommand "ssh-identities-check" {} "touch $out";
+
+      meeting-notes-disabled = let
+        disabled = self.nixosConfigurations.charon.extendModules {
+          modules = [{services.meeting-notes.enable = false;}];
+        };
+        user = disabled.config.home-manager.users.potb.systemd.user;
+        left =
+          lib.optional (user.services ? meeting-notes-worker) "service meeting-notes-worker"
+          ++ lib.optional (user.slices ? meeting-notes-background) "slice meeting-notes-background";
+      in
+        if left != []
+        then throw "meeting-notes is disabled but charon keeps: ${lib.concatStringsSep ", " left}"
+        else nixpkgs.legacyPackages.${system}.runCommand "meeting-notes-disabled-check" {} "touch $out";
 
       deadnix =
         nixpkgs.legacyPackages.${system}.runCommand "deadnix-check"
@@ -584,47 +535,18 @@
           disko.nixosModules.disko
         ];
       };
-
-      kerberos = mkHost {
-        hostname = "kerberos";
-        system = "aarch64-linux";
-        platform = "nixos";
-        sets = [
-          "base"
-          "linux"
-          "gui"
-          "desktop-apps"
-          "laptop"
-          "dev"
-          "agents"
-          "lan"
-          "tailscale"
-          "exit-node"
-        ];
-        channels = {
-          slack = "none";
-        };
-        homeDirectory = "/home/potb";
-        extraModules = [
-          inputs.nixos-apple-silicon.nixosModules.apple-silicon-support
-          {
-            nixpkgs.overlays = [
-              inputs.nixos-apple-silicon.overlays.apple-silicon-overlay
-            ];
-          }
-        ];
-      };
     };
 
     darwinConfigurations = {
-      nyx = mkHost {
-        hostname = "nyx";
+      kerberos = mkHost {
+        hostname = "kerberos";
         system = "aarch64-darwin";
         platform = "darwin";
         sets = [
           "base"
           "gui"
           "desktop-apps"
+          "leisure"
           "dev"
           "containers"
           "agents"
@@ -641,42 +563,13 @@
               enable = true;
               enableRosetta = true;
               user = "potb";
-
-              # nyx had Homebrew installed by the official script before this
-              # flake managed it. Without autoMigrate, activation aborts on
-              # the pre-existing /opt/homebrew prefix.
-              autoMigrate = true;
               taps = {
                 "homebrew/homebrew-core" = inputs.homebrew-core;
                 "homebrew/homebrew-cask" = inputs.homebrew-cask;
               };
-
-              # nyx taps a handful of third-party repositories for software
-              # that exists nowhere else: aerospace, the AlloyDB proxy and
-              # a few single-formula taps. Fully declarative taps would
-              # replace the whole directory with the two above and take
-              # those with it, so the rest stay imperative until they are
-              # pinned as inputs of their own.
-              mutableTaps = true;
-
-              # `brew shellenv` puts /opt/homebrew/bin ahead of the Nix
-              # profile in every interactive shell, so a tool this
-              # configuration declares loses to whatever Homebrew happens
-              # to have installed under the same name. The launcher in
-              # /run/current-system/sw/bin is enough to run brew itself,
-              # and hosts/nyx/modules/homebrew.nix appends the prefix to
-              # PATH so brew-only formulae still resolve.
+              mutableTaps = false;
               enableZshIntegration = false;
               enableBashIntegration = false;
-
-              # Homebrew 6.0 refuses to load anything from a tap that has
-              # not been trusted. These are the taps whose formulae and
-              # casks this configuration installs on purpose.
-              trust.taps = [
-                "nikitabobko/tap"
-                "asmvik/formulae"
-                "potb/tap"
-              ];
             };
           }
         ];

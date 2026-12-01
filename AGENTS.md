@@ -1,7 +1,7 @@
 # Agent rules for the config repo
 
 This repo (`~/projects/potb/config`) is the NixOS and nix-darwin configuration
-for charon, kerberos and nyx. [README.md](README.md) covers hosts, rebuilds and
+for charon and kerberos. [README.md](README.md) covers hosts, rebuilds and
 layout; `docs/` holds one page per topic.
 
 ## Committing

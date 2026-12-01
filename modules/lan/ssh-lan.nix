@@ -42,16 +42,18 @@ in {
       extraStopCommands = lib.concatStringsSep "\n" delRules;
     };
 
-    users.users.potb.openssh.authorizedKeys.keys = [keys.nyx];
+    users.users.potb.openssh.authorizedKeys.keys = lib.optional (keys ? kerberos) keys.kerberos;
   };
 
-  darwin = {};
+  darwin = {
+    users.users.potb.openssh.authorizedKeys.keys = [keys.charon];
+  };
 
   home = {
     darwin = {
       programs.ssh.settings = {
         charon = {
-          HostName = "charon.local";
+          HostName = "charon";
           User = "potb";
         };
       };
