@@ -47,7 +47,7 @@ function autoTitle(tab, lead, session) {
   const telling = live && live !== prog && !/^[~/]|^[A-Za-z]:\\/.test(live) && !live.includes("@") && live.toLowerCase() !== lead?.program?.key;
   const unnamed = !tab.named || /^tb\d+$/.test(tab.name) || tab.name === prog;
   if (!unnamed) return tab.name;
-  return session || (telling ? live : prog ?? "Terminal");
+  return telling ? live : session || prog || "Terminal";
 }
 
 export default class Tabs extends View {
