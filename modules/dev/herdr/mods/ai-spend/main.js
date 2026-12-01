@@ -40,7 +40,7 @@ export default class AiSpend extends View {
   }
 
   row(t, p) {
-    const detail = p.missing ? "key missing" : p.error ? p.error
+    const detail = p.missing ? `${p.what ?? "key"} missing` : p.error ? p.error
       : `month ${span(p.month)}`;
     return v_flex().id(`sp-${p.id}`).h(ROW_H).mx(8).px(8).gap(3).justify_center()
       .child(h_flex().gap(6).items_baseline()

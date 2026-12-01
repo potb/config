@@ -1,8 +1,8 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { theme, run, exec } from "herdr";
+import { theme, run, exec, home } from "herdr";
 
-const SCRIPT = "/home/potb/.config/herdr-app/tools/scan-usage.py";
+const SCRIPT = `${home()}/.config/herdr-app/tools/scan-usage.py`;
 const POLL_MS = 5 * 60 * 1000;
 const HEADER_H = 41;
 const ROW_H = 46;

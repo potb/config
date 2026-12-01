@@ -3,8 +3,6 @@
   lib,
   ...
 }: {
-  packages = ["_1password-cli"];
-
   nixos = {};
   darwin = {};
   home = {
@@ -53,8 +51,6 @@
         tectonic
 
         postgresql_18
-
-        glab
       ]
       ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
         gcc
@@ -63,15 +59,13 @@
       ]
       ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
         stdenv.cc
+        flock
+        coreutils
 
         macmon
         mactop
 
         mermaid-cli
-        firebase-tools
-        gitlab-ci-local
-        google-cloud-sdk
-        terraform
       ];
 
     home.activation.ensureFnmDefaultAlias = lib.hm.dag.entryAfter ["writeBoundary"] ''

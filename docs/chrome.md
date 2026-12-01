@@ -32,3 +32,28 @@ To check whether `/tmp` is filling up again, count its entries:
 ```sh
 ls -f /tmp | wc -l
 ```
+
+## Extensions
+
+Bitwarden is the one extension the configuration installs; the rest come from
+Chrome Sync. `modules/desktop-apps/chrome.nix` declares it differently per
+platform, because Chrome on macOS only honours `ExtensionInstallForcelist`
+from managed preferences, which need MDM.
+
+- **Linux (charon).** A managed policy file,
+  `/etc/opt/chrome/policies/managed/extensions.json`, force-installs it from
+  the Chrome Web Store. It cannot be removed from the extensions page.
+- **macOS (kerberos).** An external extension file,
+  `/Library/Application Support/Google/Chrome/External Extensions/<id>.json`,
+  with the Web Store update URL, written by the system activation as root.
+  The per-user folder under `~/Library/Application Support/Google/Chrome` is
+  off limits: macOS protects another app's data folder, and Home Manager's
+  `mkdir` there fails with `Operation not permitted`. Chrome offers to enable it at its next start;
+  accept once. Removing it by hand is remembered and Chrome does not install
+  it again.
+
+On kerberos the Bitwarden desktop app is installed too (`bitwarden` cask in
+`modules/gui/darwin/apps.nix`): the extension unlocks with Touch ID only
+through the desktop app. Enable it once in the app (Settings, "Unlock with
+Touch ID" and "Allow browser integration"), then in the extension (Settings,
+"Unlock with biometrics").

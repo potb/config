@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, panes, run, exec, openOverlay, theme, window, layout, settings } from "herdr";
+import { spaces, panes, run, exec, openOverlay, theme, window, layout, settings, home } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -39,7 +39,7 @@ function fairCap(widths, avail) {
   return Math.max(MIN_TAB, remaining / Math.max(1, left));
 }
 
-const TITLES ="/home/potb/.config/herdr-app/tools/tab-titles.py";
+const TITLES = `${home()}/.config/herdr-app/tools/tab-titles.py`;
 
 function autoTitle(tab, lead, session) {
   const prog = lead?.program?.name;

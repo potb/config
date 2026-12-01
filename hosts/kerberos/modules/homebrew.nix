@@ -14,18 +14,6 @@
       upgrade = false;
     };
 
-    casks = [
-      "1password"
-      "granola"
-      "karabiner-elements"
-      "linear"
-      "linearmouse"
-      "raycast"
-      "temurin"
-    ];
-
-    brews = [
-      "potb/tap/alloydb-auth-proxy"
-    ];
+    masApps = {};
   };
 }

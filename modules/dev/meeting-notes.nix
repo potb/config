@@ -11,6 +11,10 @@
     ...
   }: {
     options.services.meeting-notes = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+      };
       diarization = {
         enable = lib.mkOption {
           type = lib.types.bool;
@@ -206,7 +210,7 @@ in {
   }: let
     cfg = osConfig.services.meeting-notes;
     gate = cfg.ocrGateSettings;
-    workerMode = pkgs.stdenv.hostPlatform.isLinux && cfg.liveMode == "worker";
+    workerMode = cfg.enable && pkgs.stdenv.hostPlatform.isLinux && cfg.liveMode == "worker";
     homeDir = config.home.homeDirectory;
     dataDir = "${homeDir}/.local/share/meeting-notes";
     profileBin = "/etc/profiles/per-user/${config.home.username}/bin";
@@ -445,9 +449,9 @@ in {
       *.ppm
     '';
   in {
-    home.packages = [pkgs.meeting-notes];
+    home.packages = lib.mkIf cfg.enable [pkgs.meeting-notes];
 
-    home.file = {
+    home.file = lib.mkIf cfg.enable {
       ".local/share/meeting-notes/pipe.md" = lib.mkIf (!privateSops) {source = shared "pipe.md";};
       ".local/share/meeting-notes/context.md".source = shared "context.md";
       ".local/share/meeting-notes/glossary.md" = lib.mkIf privateGlossary {
@@ -466,7 +470,7 @@ in {
         });
     };
 
-    linux.sops.secrets = lib.mkMerge [
+    linux.sops.secrets = lib.mkIf cfg.enable (lib.mkMerge [
       (lib.mkIf slackSops {
         meeting-notes-slack-bot-token = {
           sopsFile = slackSecret;
@@ -488,9 +492,9 @@ in {
         meeting-notes-company = privateFile "company" "company";
         meeting-notes-pipe = privateFile "pipe" "pipe.md";
       })
-    ];
+    ]);
 
-    linux.systemd.user.services.meeting-notes = {
+    linux.systemd.user.services.meeting-notes = lib.mkIf cfg.enable {
       Unit = {
         Description = "Detect meetings and turn them into notes";
         After = ["graphical-session.target" "pipewire-pulse.service"];
@@ -541,7 +545,7 @@ in {
       Install.WantedBy = ["graphical-session.target"];
     };
 
-    darwin.launchd.agents =
+    darwin.launchd.agents = lib.mkIf cfg.enable (
       {
         meeting-notes = {
           enable = true;
@@ -575,6 +579,7 @@ in {
             StandardErrorPath = "${dataDir}/screenpipe.log";
           };
         };
-      };
+      }
+    );
   };
 }
