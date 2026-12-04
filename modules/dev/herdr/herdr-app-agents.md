@@ -27,6 +27,10 @@ To keep a change to a linked mod or tool:
 3. Commit from `~/projects/potb/config` (`git -C` or `cd` there), so
    its hooks run.
 
+Mods that import `./lib/effect-gpui.js` are Effect UI mods. Read the "Effect
+UI mods (effect-gpui)" section of the repo's `docs/herdr.md` before editing one,
+and read the vendored Effect sources and docs it names instead of guessing APIs.
+
 A new mod that should persist goes in `modules/dev/herdr/mods/<name>` in the
 repo, not in `mods/` here. It needs a Home Manager switch to get its link.
 

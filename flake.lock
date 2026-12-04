@@ -262,6 +262,22 @@
         "type": "github"
       }
     },
+    "effect": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796398241,
+        "narHash": "sha256-TbXSLK8n7P5+QJsufwPB1wpEqsyITOLq6zNMJ8XfrzM=",
+        "owner": "Effect-TS",
+        "repo": "effect",
+        "rev": "137488f7397dc4580013c123f45272167f13c941",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Effect-TS",
+        "repo": "effect",
+        "type": "github"
+      }
+    },
     "firefox-gnome-theme": {
       "flake": false,
       "locked": {
@@ -822,6 +838,7 @@
         "determinate": "determinate",
         "disko": "disko",
         "dnscrypt-resolvers": "dnscrypt-resolvers",
+        "effect": "effect",
         "home-manager": "home-manager",
         "homebrew-cask": "homebrew-cask",
         "homebrew-core": "homebrew-core",

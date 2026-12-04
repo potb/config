@@ -11,6 +11,14 @@
     skill = "${config.programs.herdr.package}/share/skills/herdr/herdr";
     mods = builtins.attrNames (lib.filterAttrs (_: type: type == "directory") (builtins.readDir ./herdr/mods));
     link = path: config.lib.file.mkOutOfStoreSymlink "${checkout}/${path}";
+    effectMods =
+      builtins.filter (
+        name: let
+          main = ./herdr/mods + "/${name}/main.js";
+        in
+          builtins.pathExists main && lib.hasInfix "./lib/effect-gpui.js" (builtins.readFile main)
+      )
+      mods;
 
     appSettings =
       {
@@ -89,6 +97,33 @@
       run ${mergeAppJson} ${lib.escapeShellArg "${appHome}/settings.json"} ${appSettingsFile}
       run ${mergeAppJson} ${lib.escapeShellArg "${appHome}/shared.json"} ${appSharedFile}
     '';
+
+    home.activation.herdrEffectGpui = lib.hm.dag.entryAfter ["writeBoundary"] (lib.optionalString (effectMods != []) ''
+      effectGpui=${pkgs.effect-gpui}
+      modsDir=${lib.escapeShellArg "${checkout}/mods"}
+      if [ ! -d "$modsDir" ]; then
+        warnEcho "herdr: $modsDir is missing, effect-gpui is not copied into ${lib.concatStringsSep ", " effectMods}"
+      else
+        for mod in ${lib.escapeShellArgs effectMods}; do
+          dir=$modsDir/$mod
+          [ -d "$dir" ] || continue
+          run ${pkgs.coreutils}/bin/install -d "$dir/lib"
+          for src in "$effectGpui"/*; do
+            dest=$dir/lib/''${src##*/}
+            if ! ${pkgs.diffutils}/bin/cmp -s "$src" "$dest" || [ -L "$dest" ]; then
+              run ${pkgs.coreutils}/bin/rm -f "$dest"
+              run ${pkgs.coreutils}/bin/install -m 0644 "$src" "$dest"
+            fi
+          done
+          for dest in "$dir/lib"/* "$dir/lib"/.[!.]*; do
+            [ -e "$dest" ] || [ -L "$dest" ] || continue
+            if [ ! -e "$effectGpui/''${dest##*/}" ]; then
+              run ${pkgs.coreutils}/bin/rm -rf "$dest"
+            fi
+          done
+        done
+      fi
+    '');
 
     programs.zsh.initContent = ''
       if [[ -n $HC_RUNTIME && -n $CLAUDE_PID ]] && ! kill -0 "$CLAUDE_PID" 2>/dev/null; then

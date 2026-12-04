@@ -22,6 +22,10 @@
   meeting-notes-models = final.whisper-models;
   rakazo = final.callPackage ../pkgs/rakazo/package.nix {};
   screenpipe-url = final.callPackage ../pkgs/screenpipe-url/package.nix {};
+  tsdown = final.callPackage ../pkgs/tsdown/package.nix {};
+  effect-gpui = final.callPackage ../pkgs/effect-gpui/package.nix {
+    effect = inputs.effect;
+  };
   herdr-app = final.callPackage ../pkgs/herdr-app/package.nix {
     inherit (inputs.llm-agents.packages.${final.stdenv.hostPlatform.system}) herdr-app herdr-core;
   };

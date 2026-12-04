@@ -1,0 +1,6 @@
+/.effect
+/.effect-root
+/node_modules
+/dist
+/gpui-kit.d.ts
+/src/styleKeys.generated.ts

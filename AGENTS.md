@@ -79,5 +79,10 @@ message, a branch name, or a request to an outside service.
 `modules/dev/herdr/mods/<name>` and `modules/dev/herdr/tools` in this repo.
 Editing through either path changes the files here, and herdr-app reloads the
 mod within about a second. A change persists only once it is committed here.
+Mods that import `./lib/effect-gpui.js` are Effect UI mods: before writing or
+changing one, read the "Effect UI mods (effect-gpui)" section of
+[docs/herdr.md](docs/herdr.md) and the vendored Effect sources and docs it
+points to, and typecheck with the commands it lists.
+
 Credentials never go in these files: see the Credentials section of
 [docs/herdr.md](docs/herdr.md), which also covers what is and is not linked.
