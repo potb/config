@@ -7,6 +7,7 @@
   boot.blacklistedKernelModules = [];
   boot.kernelParams = [
     "amdgpu.modeset=1"
+    "amdgpu.runpm=0"
     "quiet"
     "udev.log_level=3"
     # Mitigate iwlwifi/RCU expedited-stall race (kernel.org bugzilla #217856):
