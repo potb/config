@@ -29,6 +29,7 @@ docs/*
 !docs/upstream-warnings.md
 !docs/herdr.md
 !docs/gaming.md
+!docs/amdgpu.md
 !docs/meeting-notes.md
 !docs/opencode.md
 !docs/chrome.md
