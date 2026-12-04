@@ -3,7 +3,7 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, exec, theme, shared, setShared, setAgentOrder, window, layout, settings } from "herdr";
+import { agents, terminals, panes, focused, spaces, run, exec, hc, openOverlay, theme, shared, setShared, setAgentOrder, window, layout, settings } from "herdr";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -71,23 +71,24 @@ function icon(p, size, color) {
 }
 
 export default class Agents extends View {
-  root(cwd, cx) {
+  root(cwd, on, cx) {
     if (!cwd) return null;
-    if (this.roots.has(cwd)) return this.roots.get(cwd);
-    this.roots.set(cwd, null);
+    const key = `${on ?? ""}\u0000${cwd}`;
+    if (this.roots.has(key)) return this.roots.get(key);
+    this.roots.set(key, null);
     cx.spawn(async (cx) => {
       try {
         const tail = (s) => s.trim().replace(/\/+$/, "").replace(/\/\.git$/, "").replace(/\.git$/, "").split(/[/:]/).pop();
-        const remotes = (await exec("git", ["remote"], { cwd, timeout: 5000 })).stdout.split("\n").map((s) => s.trim()).filter(Boolean);
+        const remotes = (await exec("git", ["remote"], { cwd, on, timeout: 5000 })).stdout.split("\n").map((s) => s.trim()).filter(Boolean);
         const remote = remotes.includes("origin") ? "origin" : remotes[0];
-        const url = remote ? (await exec("git", ["remote", "get-url", remote], { cwd, timeout: 5000 })).stdout : "";
+        const url = remote ? (await exec("git", ["remote", "get-url", remote], { cwd, on, timeout: 5000 })).stdout : "";
         const bare = url.trim().replace(/\/+$/, "").replace(/\.git$/, "");
         const scheme = bare.indexOf("://");
         const afterHost = scheme >= 0 ? bare.slice(scheme + 3).split("/").slice(1).join("/") : bare.slice(bare.indexOf(":") + 1);
         const path = bare.includes(":") ? afterHost : "";
-        const name = path || tail(url) || tail((await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, timeout: 5000 })).stdout);
+        const name = path || tail(url) || tail((await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on, timeout: 5000 })).stdout);
         if (!name) return;
-        this.roots.set(cwd, name);
+        this.roots.set(key, name);
         cx.notify();
       } catch {}
     });
@@ -102,7 +103,25 @@ export default class Agents extends View {
     if (!this.pendingPins.length) localStorage.removeItem("pins");
     this.migratingPins = new Set();
     this.roots = new Map();
-    cx.timer.every(30000, (cx) => cx.notify());
+    this.machines = [];
+    try { this.foldedMachines = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.foldedMachines = new Set(); }
+    this.lookMachines(cx);
+    cx.timer.every(30000, (cx) => { this.lookMachines(cx); cx.notify(); });
+  }
+
+  lookMachines(cx) {
+    cx.spawn(async (cx) => {
+      try {
+        const r = await hc(["machine", "ls", "--json"]);
+        if (r.code !== 0) return;
+        this.machines = (JSON.parse(r.stdout).machines ?? []).filter((m) => !m.temporary);
+        cx.notify();
+      } catch {}
+    });
+  }
+
+  newSession(machine) {
+    openOverlay({ mod: "new-menu-potb", kind: "popup", width: 250, height: 240, props: { machine: machine ?? "" } });
   }
 
   // Stamps agents whose state changed. Done and idle count as one: looking at a
@@ -239,16 +258,32 @@ export default class Agents extends View {
     // A kept sub-agent (one with a pane) is in agents() too: where a tree shows
     // it, it gets no row of its own, unless it's pinned.
     const nested = new Set(collapsed ? [] : list.flatMap((a) => this.tree(all, a.address).map((s) => s.t.address)));
+    const agentTabs = new Set(list.map((a) => a.tab));
     list = list.filter((a) => a.pinned || !nested.has(a.address));
+    const allPanes = panes();
+    const leads = leadPanes(allPanes);
+    const spaceList = spaces();
+    const machineOf = new Map(spaceList.map((s) => [s.id, s.machine ?? null]));
+    const at = focused()?.pane;
+    const shells = spaceList.flatMap((s) => s.tabs
+      .filter((tab) => !agentTabs.has(tab.id) && leads.has(tab.id))
+      .map((tab) => {
+        const p = leads.get(tab.id);
+        return { address: p.terminal, pane: p.pane, space: s.id, space_name: s.name, tab: tab.id, tab_index: tab.index, tab_name: tab.name,
+          status: null, app: null, program: p.program, title: p.title, seq: 0, pinned: false, focused: p.pane === at, shell: true };
+      }));
+    const order = new Map(spaceList.flatMap((s) => s.tabs).map((tab, i) => [tab.id, i]));
+    list = [...list, ...shells].map((a, i) => [a, i]).sort((x, y) => (order.get(x[0].tab) ?? 1e9) - (order.get(y[0].tab) ?? 1e9) || x[1] - y[1]).map(([a]) => a);
     const tabCounts = new Map();
     for (const a of list) tabCounts.set(a.tab, (tabCounts.get(a.tab) ?? 0) + 1);
     const byPriority = sort.id === "priority";
+    const remote = [null, ...[...new Set([...spaceList.map((s) => s.machine).filter(Boolean), ...this.machines.map((m) => m.name)])].sort()];
+    const byMachine = !byPriority && remote.length > 1;
     const urgency = new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...this.tree(all, a.address).map((s) => RANK[kidStatus(s.t, this.listed)] ?? 0))]));
     const rankOf = (a) => urgency.get(a.address);
     if (byPriority) list = [...list].sort((x, y) => rankOf(y) - rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq);
-    const allPanes = panes();
     const cwdOf = new Map(allPanes.map((p) => [p.pane, p.cwd]));
-    const repoName = new Map(list.map((a) => [a.address, this.root(cwdOf.get(a.pane), cx)]));
+    const repoName = new Map(list.map((a) => [a.address, this.root(cwdOf.get(a.pane), machineOf.get(a.space), cx)]));
     const repoOf = repoName;
     const groupOf = (a) => `sp-${a.space}${repoOf.get(a.address) ? `-${repoOf.get(a.address)}` : ""}`;
     const pinned = list.filter((a) => a.pinned);
@@ -259,7 +294,7 @@ export default class Agents extends View {
       rest = rest.map((a, i) => [a, i]).sort((x, y) => first.get(groupOf(x[0])) - first.get(groupOf(y[0])) || x[1] - y[1]).map(([a]) => a);
     }
     list = [...pinned, ...rest];
-    setAgentOrder(list.map((a) => a.address));
+    setAgentOrder(list.filter((a) => !a.shell).map((a) => a.address));
 
     const withKids = (a, i) => {
       const subs = collapsed ? [] : this.tree(all, a.address);
@@ -297,12 +332,13 @@ export default class Agents extends View {
     // agent's own title, never an automatic tab number unless two rows would
     // otherwise read the same.
     // Read the pane snapshot once: every host read copies the whole list into JS.
-    const leads = leadPanes(allPanes);
-    const tabs = new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
+    const tabs = new Map(spaceList.flatMap(s => s.tabs).map(tab => [tab.id, tab]));
+    const base = (p) => (p ?? "").replace(/\/+$/, "").split("/").pop();
     const labels = new Map(list.map(a => {
       const tab = tabs.get(a.tab);
       const many = tabCounts.get(a.tab) > 1;
-      return [a.address, tab ? title(many ? { ...tab, named: false } : tab, many ? a : leads.get(a.tab)) : (a.title || a.program?.name || "")];
+      const text = tab ? title(many ? { ...tab, named: false } : tab, many ? a : leads.get(a.tab)) : (a.title || a.program?.name || "");
+      return [a.address, a.shell && /^\d+$/.test(text) ? base(cwdOf.get(a.pane)) || a.program?.name || text : text];
     }));
     const label = (a) => labels.get(a.address);
     const detail = new Map(list.map(a => [a.address, /^\d+$/.test(label(a)) ? null : label(a)]));
@@ -316,7 +352,7 @@ export default class Agents extends View {
       const pic = icon(a.program, 16, t.foreground);
       const more = detail.get(a.address);
       // An agent on another machine (`vps/t7`) says which.
-      const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
+      const machine = !byMachine && a.address.includes("/") ? a.address.split("/")[0] : null;
       if (collapsed) {
         return h_flex()
           .id(`ag-${a.address}`)
@@ -378,7 +414,7 @@ export default class Agents extends View {
           .when(full && Boolean(more), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`\u00b7 ${more}`))))
         .when(Boolean(machine), el => el.child(div().text_size(12).text_color(t.muted).child(machine)))
         .when(subs.length > 0, el => el.child(fold(a, subs)))
-        .when(this.hovered === a.address, el => el.child(pin))
+        .when(this.hovered === a.address && !a.shell, el => el.child(pin))
         .when(this.hovered !== a.address && Boolean(when), el => el.child(div().flex_none().text_size(12).text_color(t.muted).child(duration(now - when))))
         .child(this.status(t, a, byPriority && !isPinned));
     };
@@ -419,9 +455,51 @@ export default class Agents extends View {
           .when(!byPriority && top && top !== "idle", (el) => el.child(this.status(t, { status: top }, true)))
           .child(svg("mods/workspace-chrome/chevron-right.svg").size(11).flex_none().text_color(t.dim)));
     };
+    const groupRows = (g) => [header(g), ...(this.folded.has(g.id) ? [] : g.members.flatMap(withKids))];
+
+    const machineHead = (m) => {
+      const info = this.machines.find((k) => k.name === m);
+      const connected = !m || info?.state === "connected";
+      const folded = this.foldedMachines.has(m ?? "");
+      const plus = div().id(`machine-new-${m ?? "local"}`).flex_none().size(18).rounded(5).flex().items_center().justify_center()
+        .text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .tooltip(`New session on ${m ?? "this Mac"}`)
+        .on_click((_e, cx) => { cx.stop_propagation(); this.newSession(m); })
+        .child(svg("mods/workspace-chrome/plus.svg").size(12));
+      return h_flex().id(`machine-${m ?? "local"}`).px(8).pt(10).h(32).flex_none().gap(7).items_center()
+        .text_size(11).font_semibold().text_color(t.dim).cursor_pointer()
+        .on_click((_e, cx) => {
+          folded ? this.foldedMachines.delete(m ?? "") : this.foldedMachines.add(m ?? "");
+          localStorage.setItem("machines.folded", JSON.stringify([...this.foldedMachines]));
+          cx.notify();
+        })
+        .child(svg(`mods/workspace-chrome/${m ? "server" : "monitor"}.svg`).size(12).flex_none())
+        .child(div().truncate().child((m ?? "This Mac").toUpperCase()))
+        .child(div().size(6).rounded(3).flex_none().bg(connected ? t.ansi2 : t.dim))
+        .when(!connected, (el) => el.child(div().flex_none().font_normal().child(info?.state === "needs_login" ? `hc machine login ${m}` : (info?.state ?? "offline").replace(/_/g, " "))))
+        .child(div().flex_1())
+        .when(folded, (el) => el.child(svg("mods/workspace-chrome/chevron-right.svg").size(11).flex_none()))
+        .when(connected, (el) => el.child(plus));
+    };
+    const emptyRow = (m) => h_flex().id(`machine-empty-${m ?? "local"}`).h(28).px(8).flex_none().gap(8).items_center().rounded(8)
+      .text_size(12).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click(() => this.newSession(m))
+      .child(svg("mods/workspace-chrome/plus.svg").size(12).flex_none())
+      .child("New session");
+
+    const machineName = (g) => machineOf.get(g.members[0]?.space) ?? null;
+    const body = groups.filter((g) => g.id !== "pinned");
+    const sections = byMachine
+      ? remote.reduce((out, m) => {
+        const connected = !m || this.machines.find((k) => k.name === m)?.state === "connected";
+        const mine = body.filter((g) => machineName(g) === m);
+        const open = !this.foldedMachines.has(m ?? "");
+        return [...out, machineHead(m), ...(open ? (mine.length ? mine.flatMap(groupRows) : connected ? [emptyRow(m)] : []) : [])];
+      }, [])
+      : body.flatMap(groupRows);
     const rows = collapsed
       ? list.flatMap(withKids)
-      : groups.flatMap((g) => [header(g), ...(this.folded.has(g.id) ? [] : g.members.flatMap(withKids))]);
+      : [...groups.filter((g) => g.id === "pinned").flatMap(groupRows), ...sections];
 
     return v_flex()
       .size_full()
@@ -431,7 +509,7 @@ export default class Agents extends View {
       .border_color(t.border)
       .text_size(13)
       .when(lightsTop > 0 || !collapsed, (el) => el.child(div().h(Math.max(lightsTop, collapsed ? 0 : 8)).flex_none()))
-      .when(list.length === 0 && !collapsed, (el) =>
+      .when(list.length === 0 && !collapsed && !byMachine, (el) =>
         el.child(div().px(12).text_size(12).text_color(t.muted).child("No agent status yet. Agents show up here when they report their status. Older versions and agents inside tmux may not.")),
       )
       .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).overflow_y_scrollbar().mode("always").children(rows))
