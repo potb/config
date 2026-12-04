@@ -108,6 +108,11 @@
       url = "file+https://registry.npmjs.org/@screenpipe/cli-darwin-arm64/0.4.58";
       flake = false;
     };
+
+    effect = {
+      url = "github:Effect-TS/effect";
+      flake = false;
+    };
   };
 
   outputs = {
@@ -381,10 +386,26 @@
           ]
           ++ extraModules;
       };
+
+    hostPkgs = {
+      aarch64-darwin = self.darwinConfigurations.kerberos.pkgs;
+      x86_64-linux = self.nixosConfigurations.charon.pkgs;
+    };
+
+    effectGpuiChecks = system: let
+      inherit (hostPkgs.${system}) effect-gpui;
+    in
+      {
+        effect-gpui-mods = effect-gpui.passthru.tests.mods;
+        effect-gpui-frozen = effect-gpui.passthru.tests.frozen-smoke;
+      }
+      // lib.optionalAttrs (builtins.pathExists ./modules/dev/herdr/effect-gpui/src/index.ts) {
+        inherit effect-gpui;
+      };
   in {
     formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.alejandra);
 
-    checks = forAllSystems (system: {
+    checks = lib.recursiveUpdate (forAllSystems effectGpuiChecks) (forAllSystems (system: {
       package-channels = let
         pkgs = nixpkgs.legacyPackages.${system};
 
@@ -509,7 +530,7 @@
           deadnix --fail --no-lambda-pattern-names --no-lambda-arg
           touch $out
         '';
-    });
+    }));
 
     nixosConfigurations = {
       charon = mkHost {

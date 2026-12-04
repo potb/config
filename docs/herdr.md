@@ -113,6 +113,10 @@ the `herdr-mods-reload` user service watches the checkout with inotify and
 touches the matching link after each write, so an edit reloads within about a
 second. macOS has no such service yet: touch the link by hand there.
 
+Retargeting a mod link to a different folder (changing where `mods/<name>`
+points) did not make herdr-app 0.1.16 reload the mod on darwin. That is only
+what was observed: the mod kept running its old files.
+
 - A new mod folder needs a Home Manager switch to get its link. Edits to an
   existing mod do not.
 - herdr-app writes `gpui-kit.d.ts`, `herdr.d.ts` and `jsconfig.json` into each
@@ -271,6 +275,178 @@ the Mac today, run once:
   keychain on macOS).
 - `vercel login`, for the spend figures of ai-spend: `vercel metrics` uses the
   CLI session, while the key above only reads the balance.
+
+## Effect UI mods (effect-gpui)
+
+### What it is
+
+`modules/dev/herdr/effect-gpui` is a `Renderer.Host` plus a `Gpui` vocabulary
+that lets a herdr-app mod be written as an Effect UI component on top of
+herdr-app's gpui-kit runtime. Mods stay plain JavaScript. They are fully typed
+by inference against `lib/effect-gpui.d.ts`, with no JSDoc, and they keep live
+reload. The first mod written this way is `claude-usage`.
+
+### Writing a mod
+
+A mod imports everything from the one bundled file:
+
+```js
+import { Clock, Command, Effect, Gpui, GpuiCommand, Herdr, Schema, Stream, Subscription, UiSchema } from "./lib/effect-gpui.js"
+```
+
+- `Gpui.component({ name, model, message }).make({ init, update, view, subscriptions })`
+  declares the component. The model is a `Schema.Struct`, the messages a
+  `UiSchema.TaggedEnum`.
+- The view builds elements with `h.col`, `h.row`, `h.div` and `h.text`. The
+  style methods (`w_full()`, `px(16)`, `text_size(12)`, `bg(...)`) are derived
+  from gpui-kit's `NativeElement` type, so they are checked and completed.
+- `Gpui.themed((t) => t.muted)` gives a deferred theme value. The view runs
+  once per model change, not once per theme change, so a color read at that
+  point would go stale when the theme changes. A themed value is resolved
+  when the tree is replayed into gpui-kit, in `render()`. `Gpui.mix(from, to,
+  weight)` blends two colors inside a `themed` callback.
+- Side effects are Commands. `Command.make` wraps an Effect that returns a
+  message, as `ScanUsage` does with `Herdr.exec`. `GpuiCommand.run("layout.resize",
+  { id, px })` calls a herdr command from `update`. `Herdr.home` and
+  `Herdr.exec` need the gpui-kit host, which `Gpui.view` provides.
+- Polling and clocks are Subscriptions: `Subscription.make("poll",
+  Stream.tick("5 minutes").pipe(...))` turns a stream into messages.
+- The mod ends with `export default Gpui.view(Component)`.
+
+`modules/dev/herdr/mods/claude-usage/main.js` shows all of this in one file.
+For Effect APIs, read the vendored Effect sources and docs instead of guessing:
+after `effect-gpui.dev` (below), `modules/dev/herdr/effect-gpui/.effect/src`
+holds the sources (`ui/` for the UI modules) and
+`modules/dev/herdr/effect-gpui/.effect-root` holds `LLMS.md`, `ai-docs/` and
+`.agents/AGENTS.md`. Both are links into the pinned `effect` flake input.
+
+### Build
+
+The `effect` flake input (`github:Effect-TS/effect`, not a flake) provides the
+Effect 4 sources. The UI modules are not published as a package yet, so the
+library bundles `packages/effect/src` directly.
+
+- `pkgs/tsdown` builds tsdown with npm and a pinned `package.json` and lockfile.
+  The lockfile keeps every optional `@rolldown/binding-*`, so one lockfile
+  serves darwin and Linux.
+- `pkgs/effect-gpui` builds the library. It runs `herdr-app types` to get
+  `gpui-kit.d.ts` from the exact herdr-app the host installs. That file is not
+  vendored, so the types always match the runtime the host ships. It then
+  links `.effect` and `.effect-root` to the input, generates
+  `src/styleKeys.generated.ts` from the `NativeElement` methods in
+  `gpui-kit.d.ts` (`build/style-keys.mjs`), runs `tsc --noEmit`, bundles with
+  tsdown, runs the tests and typechecks the fixture mod.
+- The output is one ESM file, `effect-gpui.js`, with `effect-gpui.d.ts`,
+  `effect-gpui.js.map` and `gpui-kit.d.ts` beside it.
+- `build/inline-augmentations.mjs` rewrites `declare module "effect/..."`
+  blocks in the bundled declarations into plain merged interfaces. Without it
+  the `Command` service augmentation of `GpuiHost.ts` does not apply to the
+  bundled `Command`, and a Command that uses `Herdr.exec` fails to typecheck.
+
+### Frozen intrinsics
+
+herdr freezes exactly the `Object`, `Function`, `Array`, `Number` and `String`
+prototypes in its mod runtime. A write to an inherited property that is read
+only then fails, where normal JavaScript would create an own property. This is
+the override mistake: `Object.assign(target, { toString })` and `obj.name = x`
+on a function throw `'toString' is read-only`. Effect does this in many places.
+
+The bundle is protected at build time by `build/frozen-intrinsics.mjs`, a
+tsdown plugin. It rewrites `Object.assign` to `safeAssign` and rewrites
+assignments to names that exist as data properties on the frozen prototypes to
+`safeSet`, both from `build/override-safe.ts`. They define an own property
+when the key would land on a read-only inherited one and assign normally
+otherwise, so setters still run.
+
+The tests run under `node --import build/lockdown.mjs`, which freezes the same
+five prototypes. `node --frozen-intrinsics` is not used: it also tames
+overrides, so it would hide the bug. `passthru.tests.frozen-smoke` builds a
+small bundle with and without the plugin and asserts that the unprotected one
+fails with a read-only error.
+
+herdr's runtime also lacks some globals. `src/polyfills.ts` defines
+`TextEncoder` and `TextDecoder`, and `AbortController` with `AbortSignal` when
+`AbortController` is missing. `src/timers.ts` replaces `setTimeout`, `setInterval` and
+their clear functions with a shim on gpui-kit's timers, which a view context
+registers while it is mounted.
+
+### Delivery
+
+herdr refuses imports outside the mod folder, even through symlinks. The build
+output therefore cannot be linked into a mod. At activation, the
+`herdrEffectGpui` step in `modules/dev/herdr.nix` copies the files of
+`pkgs.effect-gpui` as real files into `mods/<name>/lib` of the checkout, for
+every mod whose `main.js` imports `./lib/effect-gpui.js`. It leaves unchanged
+files alone and removes stale ones. `lib/` is gitignored.
+
+The copy happens only at activation (`nh darwin switch` or `nh os switch`). A
+new library build does not reach the mods until the next switch.
+
+### Typechecking a mod without herdr
+
+```sh
+nix run .#darwinConfigurations.kerberos.pkgs.effect-gpui.typecheck -- modules/dev/herdr/mods/claude-usage
+nix build .#checks.aarch64-darwin.effect-gpui-mods
+```
+
+The first command stages a copy of the mod with the built library in `lib/` and
+runs `tsc` with the mod's `jsconfig.json`. The second does that and
+`herdr-app check` for every mod that imports the library. On Linux use
+`.#nixosConfigurations.charon.pkgs.effect-gpui` and
+`.#checks.x86_64-linux.effect-gpui-mods`.
+
+Each such mod commits a strict `jsconfig.json` (`checkJs`, `strict`,
+`exactOptionalPropertyTypes`). It lists only `main.js` in `include`, because
+herdr-app writes `gpui-kit.d.ts`, `herdr.d.ts` and its own `jsconfig.json` into
+the folder and the generated `lib/` must not be checked as source. The
+`.gitignore` of `modules/dev/herdr` keeps the committed `jsconfig.json` of
+`claude-usage` and ignores the generated ones.
+
+To edit the library itself, link the inputs into the checkout and then run
+`tsc` or `tsdown` there:
+
+```sh
+nix run .#darwinConfigurations.kerberos.pkgs.effect-gpui.dev -- modules/dev/herdr/effect-gpui
+```
+
+This creates `.effect`, `.effect-root`, `node_modules`, `gpui-kit.d.ts` and
+`src/styleKeys.generated.ts`, all gitignored.
+
+### Checking a mod in herdr-app
+
+`herdr-app check` runs in the Nix sandbox on darwin and Linux, so it is part of
+`effect-gpui-mods` and of the flake checks. To run it by hand on one mod:
+
+```sh
+nix run .#darwinConfigurations.kerberos.pkgs.effect-gpui.checkMod -- modules/dev/herdr/mods/claude-usage
+```
+
+It checks a staged copy, so the mod folder stays clean. A mod that runs a
+program, like claude-usage with `python3`, logs `the child runs for real`. That
+is a warning, not a failure.
+
+Never create a test mod under `~/.config/herdr-app/mods`: herdr-app docks
+every mod it finds into `layouts/potb.json`, and a scratch mod then stays in
+the layout.
+
+### Bumping Effect
+
+```sh
+nix flake update effect
+nix build .#darwinConfigurations.kerberos.system
+```
+
+Nothing else changes. The version, the compiler options and the sources all
+come from the input: the version from `packages/effect/package.json`, the
+tsconfig from the input's `tsconfig.base.json`, and every path into Effect
+goes through the `.effect` links made at build time. To try a bump without
+touching `flake.lock`, add `--output-lock-file <path>`.
+
+If the frozen-intrinsics tests fail after a bump, new Effect code assigns to a
+name that exists on a frozen prototype. Find the assignment named in the
+error, check why `build/frozen-intrinsics.mjs` did not rewrite it, and extend
+the plugin. The build fails on source shapes the plugin does not expect, so a
+silent miss is unlikely.
 
 ## Claude sessions inside herdr-core
 

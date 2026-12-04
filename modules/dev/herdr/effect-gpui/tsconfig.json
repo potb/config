@@ -1,0 +1,25 @@
+{
+  "extends": "./.effect-root/tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "incremental": false,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false,
+    "rootDir": ".",
+    "noEmit": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": false,
+    "target": "es2023",
+    "lib": ["es2023", "dom"],
+    "types": [],
+    "plugins": [],
+    "paths": {
+      "effect": ["./.effect/src/index.ts"],
+      "effect/*": ["./.effect/src/*.ts", "./.effect/src/*/index.ts"]
+    }
+  },
+  "include": ["src", "build/smoke.ts", "build/override-safe.ts"]
+}
