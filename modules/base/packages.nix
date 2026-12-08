@@ -17,8 +17,6 @@
     programs.jq.enable = true;
 
     home.packages = with pkgs; [
-      sem
-
       fd
       fzf
       duf
