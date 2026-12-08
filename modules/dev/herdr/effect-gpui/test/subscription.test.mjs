@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { mountView, realSetTimeout, textOf, until } from "./support.mjs"
 
-const { Gpui, Schema, Stream, Subscription, UiSchema } = await (await import("./support.mjs")).loadBundle()
+const { Gpui, HerdrState, Schema, Stream, Subscription, UiSchema } = await (await import("./support.mjs")).loadBundle()
 
 const Message = UiSchema.TaggedEnum({ Ticked: {} })
 
@@ -33,4 +33,25 @@ await new Promise((resolve) => realSetTimeout(resolve, 30))
 const afters = cx.afters
 await new Promise((resolve) => realSetTimeout(resolve, 40))
 assert.equal(cx.afters, afters, "closing the view stops the Subscription's timers")
-console.log(`subscription: ${counted} ticks on ${afters} cx timers, stopped on close`)
+
+const Beat = UiSchema.TaggedEnum({ Beat: {} })
+const Beating = Gpui.component({
+  name: "Beating",
+  model: Schema.Struct({ beats: Schema.Number }),
+  message: Beat
+}).make({
+  init: () => ({ beats: 0 }),
+  update: { Beat: ($) => $.evolve({ beats: $.model.beats + 1 }) },
+  subscriptions: () => [HerdrState.every("beat", "5 millis", Beat.Beat(), { whenVisible: true })],
+  view: (h, model) => h.col.children(`beats ${model.beats}`)
+})
+const beating = await mountView(Gpui.view(Beating))
+const beats = () => Number(/beats (\d+)/.exec(textOf(beating.view.render(beating.cx)))[1])
+await until(() => beats() >= 3, "three beats of HerdrState.every")
+assert.ok(beating.cx.afters >= 3, `HerdrState.every sleeps on cx timers, got ${beating.cx.afters}`)
+beating.view.close(beating.cx)
+await new Promise((resolve) => realSetTimeout(resolve, 30))
+const beatAfters = beating.cx.afters
+await new Promise((resolve) => realSetTimeout(resolve, 40))
+assert.equal(beating.cx.afters, beatAfters, "closing the view stops HerdrState.every")
+console.log(`subscription: ${counted} ticks on ${afters} cx timers and HerdrState.every, stopped on close`)

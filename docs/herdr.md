@@ -131,14 +131,39 @@ what was observed: the mod kept running its old files.
   under this repo's [AGENTS.md](../AGENTS.md). herdr-app's own `AGENTS.md` next
   to it is rewritten on every start and cannot carry that.
 - Mods that come with herdr-app and were never changed stay under herdr-app's
-  own management in `~/.config/herdr-app/mods` and are not in this repo. Bring
-  one in only after changing it, and give it a `-potb` name (`menu-potb`,
-  `pane-potb`) rather than the shipped one. herdr-app treats a folder under a
-  shipped name as an edited copy: each start moves it to `<name>-edited` and
-  restores its own, and the next Home Manager switch then fails because the
-  link's place holds a plain folder. Layouts pick a renamed clone by name:
-  `"toast": "toast-potb"` and `"terminal_menu": "menu-potb"` at the layout
-  root, `"mod": "pane-potb"` in a pane header.
+  own management in `~/.config/herdr-app/mods` and are not in this repo. A
+  changed copy of one becomes a view of the `potb` mod (below), never a folder
+  under the shipped name. herdr-app treats a folder under a shipped name as an
+  edited copy: each start moves it to `<name>-edited` and restores its own,
+  and the next Home Manager switch then fails because the link's place holds
+  a plain folder.
+- Every mod owned here is one mod, `mods/potb`, and it is an Effect UI mod
+  (see "Effect UI mods" below, "One mod for every view" for why). Each former
+  mod is a view in a subfolder: `sheet-side`, `sheet-tabs`, `menu`,
+  `new-menu`, `peek`, `toast`, `ship-side`, `claude-usage` and `ai-spend`.
+  The layout names the mod and the view: `"toast": "potb"` and
+  `"terminal_menu": "potb"` at the layout root, and
+  `"mod": "potb", "props": { "view": "sheet-tabs" }` in a block.
+- The `potb` layout follows herdr-app 0.1.20's default layout (`main.json`,
+  the "sheet" design) and swaps in the `potb` views.
+  The `sheet-side` view is the sidebar, split over `view.js`, `chrome.js`
+  (top and foot), `agent-list.js`, `space-list.js` and `popup-menu.js`:
+  `view.js` picks the component from the block's `part` prop. Its Agents
+  part is always grouped by space, with no heading or sort button. Groups
+  split by git repo, labelled with the repo name (`owner/repo` from the
+  origin remote). Tabs with no agent show as shell rows, and when a remote
+  machine is known the list is split into machine sections ("This machine"
+  first), whose `+` opens the `new-menu` view. Its Spaces part keeps a space
+  named `home` on this machine at all times: when the last local space
+  closes, it creates a new one in the background.
+  The `sheet-tabs` view is the tab bar: right-click opens the `menu` view,
+  `+` opens the `new-menu` view, and unnamed tabs take the Claude session
+  title from `tools/tab-titles.py` when the terminal title says nothing. Pane
+  headers use the shipped `sheet-pane`, and the shipped `tabs` and `pane`
+  assets stay with herdr-app. The `ship-side`, `claude-usage` and `ai-spend`
+  views sit under the agents list. `toast` is the toast, `peek` the bar over
+  a peeked sub-agent or terminal address, `menu` the terminal right-click
+  menu and `new-menu` the new tab and space picker.
 - State that herdr-app writes (`data/`, `shared.json` apart from its `layout`
   key, `view.json`,
   `window.json`, `windows.json`, `seen.json`, `installed.json`, `telemetry/`,
@@ -271,7 +296,7 @@ in are state, not configuration, and stay out of Nix. On a new machine, and on
 the Mac today, run once:
 
 - `gh auth login`, for the pull requests that `scan-ship.py` lists.
-- `claude auth login`, for the claude-usage mod (credentials go to the
+- `claude auth login`, for the `claude-usage` view (credentials go to the
   keychain on macOS).
 - `vercel login`, for the spend figures of ai-spend: `vercel metrics` uses the
   CLI session, while the key above only reads the balance.
@@ -284,41 +309,318 @@ the Mac today, run once:
 that lets a herdr-app mod be written as an Effect UI component on top of
 herdr-app's gpui-kit runtime. Mods stay plain JavaScript. They are fully typed
 by inference against `lib/effect-gpui.d.ts`, with no JSDoc, and they keep live
-reload. The first mod written this way is `claude-usage`.
+reload. Every mod owned here is written this way, and they are all views of
+the one mod `potb`.
+
+### One mod for every view
+
+`modules/dev/herdr/mods/potb` holds every view owned here, one subfolder per
+view (`sheet-side`, `sheet-tabs`, `menu`, `new-menu`, `peek`, `toast`,
+`ship-side`, `claude-usage`, `ai-spend`) with its `.js` files and assets,
+plus a single `main.js`, `mod.json`, `jsconfig.json` and the generated
+`lib/`.
+
+Why one mod: the `effect-gpui.js` bundle is about 3.4 MB. herdr-app runs a
+mod's module code once per source version and shares it between the copies
+of that mod, but every separate mod loads its own modules, and herdr refuses
+imports outside the mod folder, so separate mods cannot share one `lib/`
+either. Nine mods meant nine copies of the bundle loaded. As views of one mod,
+the bundle loads once for every block, overlay, toast and menu.
+
+`main.js` default-exports `Gpui.viewBy`, which picks the view from the props
+at mount:
+
+1. A string `props.view` names the view. Every layout block and every
+   `openOverlay` call that targets `potb` passes one, next to its other props
+   (`{ view: "sheet-side", part: "spaces" }`,
+   `{ view: "new-menu", machine }`). `sheet-side` then picks its own
+   component from `part` and `menu`, as before.
+2. Without a string `view`, props that have a `level` key are the toast:
+   the layout root's `"toast": "potb"` gets
+   `{ title, body, level, icon, action, timeout, overlay }`.
+3. Without a string `view`, props with `tab: "pane"` and a `target` key are
+   the terminal menu: the layout root's `"terminal_menu": "potb"` gets
+   `{ tab: "pane", target: { pane, terminal }, overlay }`.
+4. Anything else mounts a small placeholder that says no view matched. That
+   is also what `herdr-app check` mounts, since it loads the mod with empty
+   props.
+
+The `focus` and `scroll` options of `viewBy` are the union of the handles of
+every view, so handle names are unique across views: focus `sidebar-menu`
+(sheet-side popup), `terminal-menu` (menu) and `new-menu` (new-menu), scroll
+`menu` (sheet-side popup), `spaces` (sheet-side spaces) and `tabs`
+(sheet-tabs). Asset paths name the view folder:
+`h.svg.src("mods/potb/sheet-tabs/foot-left.svg")`, and the layout preview is
+`mods/potb/sheet-tabs/preview.svg`.
+
+herdr-app scopes `localStorage` by mod name and props. When the views moved
+from their own mods into `potb`, their persisted state (folded machines and
+groups, pending pins, the tab bar's panels and the like) started fresh once,
+because the mod name changed and every block gained a `view` prop. Props must
+stay stable per block from now on, or the block's stored state starts over
+again. State kept in herdr's shared values (`setShared`) is not scoped by mod
+and carried over.
 
 ### Writing a mod
 
-A mod imports everything from the one bundled file:
+A view imports everything from the one bundled file, one folder up:
 
 ```js
-import { Clock, Command, Effect, Gpui, GpuiCommand, Herdr, Schema, Stream, Subscription, UiSchema } from "./lib/effect-gpui.js"
+import { Clock, Command, Effect, Gpui, GpuiCommand, Herdr, HerdrState, Schema, Storage, Stream, Subscription, UiSchema } from "../lib/effect-gpui.js"
 ```
 
 - `Gpui.component({ name, model, message }).make({ init, update, view, subscriptions })`
   declares the component. The model is a `Schema.Struct`, the messages a
-  `UiSchema.TaggedEnum`.
-- The view builds elements with `h.col`, `h.row`, `h.div` and `h.text`. The
-  style methods (`w_full()`, `px(16)`, `text_size(12)`, `bg(...)`) are derived
-  from gpui-kit's `NativeElement` type, so they are checked and completed.
-- `Gpui.themed((t) => t.muted)` gives a deferred theme value. The view runs
-  once per model change, not once per theme change, so a color read at that
-  point would go stale when the theme changes. A themed value is resolved
-  when the tree is replayed into gpui-kit, in `render()`. `Gpui.mix(from, to,
-  weight)` blends two colors inside a `themed` callback.
-- Side effects are Commands. `Command.make` wraps an Effect that returns a
-  message, as `ScanUsage` does with `Herdr.exec`. `GpuiCommand.run("layout.resize",
-  { id, px })` calls a herdr command from `update`. `Herdr.home` and
-  `Herdr.exec` need the gpui-kit host, which `Gpui.view` provides.
-- Polling and clocks are Subscriptions: `Subscription.make("poll",
-  Stream.tick("5 minutes").pipe(...))` turns a stream into messages.
-- The mod ends with `export default Gpui.view(Component)`.
+  `UiSchema.TaggedEnum`. A component that takes props declares them with
+  `props: Schema.Struct({...})`.
+- A view file exports its component (`export { ClaudeUsage }`), and
+  `potb/main.js` mounts it with `Gpui.viewBy(pick, options)`. A standalone
+  mod would end with `export default Gpui.view(Component, options)`.
+- `modules/dev/herdr/mods/potb/claude-usage/view.js` is the smallest full
+  example, `potb/sheet-tabs` the largest. For Effect APIs, read the vendored Effect
+  sources and docs instead of guessing: after `effect-gpui.dev` (below),
+  `modules/dev/herdr/effect-gpui/.effect/src` holds the sources (`ui/` for
+  the UI modules) and `modules/dev/herdr/effect-gpui/.effect-root` holds
+  `LLMS.md`, `ai-docs/` and `.agents/AGENTS.md`. Both are links into the
+  pinned `effect` flake input.
 
-`modules/dev/herdr/mods/claude-usage/main.js` shows all of this in one file.
-For Effect APIs, read the vendored Effect sources and docs instead of guessing:
-after `effect-gpui.dev` (below), `modules/dev/herdr/effect-gpui/.effect/src`
-holds the sources (`ui/` for the UI modules) and
-`modules/dev/herdr/effect-gpui/.effect-root` holds `LLMS.md`, `ai-docs/` and
-`.agents/AGENTS.md`. Both are links into the pinned `effect` flake input.
+#### Elements and styles
+
+The view builds elements with the tags `h.col`, `h.row`, `h.div`, `h.text`,
+`h.svg`, `h.image`, `h.button` and `h.scrollbar`. The style methods
+(`w_full()`, `px(16)`, `text_size(12)`, `bg(...)`) are derived from gpui-kit's
+`NativeElement` type, so they are checked and completed. Any argument may be a
+`Gpui.themed(...)` value.
+
+- `h.svg.src(path)` and `h.image.src(path)` take a path relative to
+  `~/.config/herdr-app`, such as `mods/potb/sheet-tabs/foot-left.svg` or a
+  shipped mod's `mods/workspace-chrome/plus.svg`. An svg is tinted with `text_color`, an image is drawn as is.
+- `h.button.key(name)` creates a gpui-kit `Button` named `name`. Without
+  `.key` the button takes the element id.
+- `h.scrollbar.vertical(name)` and `h.scrollbar.horizontal(name)` draw a bar
+  for the scroll handle declared under `name` (see Handles and refs). Without
+  either the scrollbar is looked up by its id.
+- Ids. gpui-kit needs an id on any element that listens to events or tracks a
+  handle. The library gives every element a generated id (`e<n>`) from the
+  node's position in the tree. That id changes when siblings are added or
+  removed, so set `.id("name")` explicitly on every element that listens, is
+  measured, or must keep hover and press state across renders. Rows of a
+  list take a stable key from the data, such as `.id(`sp-${space.id}`)`, not
+  the index.
+
+#### Events
+
+Events are wired with `.on(name, handler, options)`. The handler gets a plain
+copy of the payload and returns a message, or `undefined` to send none.
+
+| Event | Payload |
+|---|---|
+| `click` | `{ click_count, modifiers }` |
+| `mouse_down_left`, `_right`, `_middle`, `mouse_up_left`, `_right`, `_middle` | `{ button, click_count, position, local_position, modifiers }` |
+| `mouse_move`, `window_mouse_move` | `{ position, local_position, modifiers, pressed_button }` |
+| `window_mouse_up` | the mouse payload |
+| `hover` | `boolean` |
+| `key_down`, `key_up` | `{ key, keystroke, key_char, is_held, modifiers }` |
+| `scroll_wheel` | `{ delta, delta_lines, touch_phase, position, modifiers }` |
+| `size_change` | `{ width, height }` |
+| `drop` | `{ paths }` |
+
+`window_mouse_move` and `window_mouse_up` are window-level listeners. That is
+how a drag keeps tracking after the pointer leaves the row, and how a press is
+cancelled by a release elsewhere.
+
+`preventDefault` maps to gpui's `stop_propagation()`. `{ preventDefault: true }`
+stops the event only when the handler returned a message, so a key the
+handler ignores still reaches the app (a menu handles arrows, enter and
+escape and lets every other key through). `{ preventDefault: "always" }`
+stops it whatever the handler returns, for example a double click that must
+not also select the row. Without the option the event propagates.
+
+#### Handles and refs
+
+A focus or scroll handle is declared by name in the view options and used
+through a ref in the view:
+
+```js
+export default Gpui.view(Menu, { focus: ["menu"], scroll: ["rows"] })
+```
+
+- `.track_focus(Gpui.focusRef("menu"))` and
+  `.track_scroll(Gpui.scrollRef("rows"))` attach the handle to an element.
+  `h.scrollbar.vertical("rows")` draws its bar.
+- `GpuiCommand.focus("menu")` and `GpuiCommand.scrollToItem("rows", index,
+  "top" | "center")` act on the handle from `update`.
+- The type checker enforces the declaration: a view that uses a ref whose
+  name is missing from `focus` or `scroll` fails to typecheck with "declare
+  these handles in the view options or provide these services".
+- Handles are released when the view closes.
+
+#### Render-time reads
+
+herdr-app has no change events for its state (spaces, panes, terminals,
+agents, machines, layout, window, settings, keys, updates, shared values).
+It tracks what a view reads while it renders and re-renders the view when a
+tracked value changes. That is why the selectors run inside the render:
+`render()` first samples every registered read, and a read whose value changed
+(compared structurally, or with the `equals` option) is delivered to the
+component as a message from the library's own task, never from inside the
+render call. `update` stays the only place that changes the model.
+
+A mod subscribes through `HerdrState`:
+
+```js
+subscriptions: () => [
+  HerdrState.spaces((spaces) => Message.Spaces({ spaces: spaces.map(pick) })),
+  HerdrState.watch("tab-count", (host) => host.panes().length, (count) => Message.Count({ count }))
+]
+```
+
+- `HerdrState.spaces`, `panes`, `terminals`, `agents`, `focused`, `machines`,
+  `layout`, `layoutOptions`, `window`, `settings`, `keys`, `updates` and
+  `props` watch one host read. `HerdrState.shared(key, toMsg)` watches a
+  shared value and `HerdrState.watch(name, read, toMsg, { equals })` any
+  custom read.
+- Project the read to the small data the mod uses. `equals` defaults to
+  structural equality on plain data, so a projection means changes to fields
+  the mod ignores send no message and cause no re-render.
+- The first sample is delivered when the watch starts.
+- There is no fallback poll. `HerdrState.watch` has no timer behind it, and a
+  state change reaches the mod only through the reads herdr tracks during
+  render. If a read ever stops driving updates, that is a bug to report, not
+  something to cover with a `Stream.tick`.
+- Timers that are part of what a mod does are fine, as plain Subscriptions.
+  `HerdrState.every(name, interval, message, { whenVisible })` is the tick for
+  them: it drops the first tick, skips ticks while the window is hidden with
+  `whenVisible: true`, and never ticks in a check.
+  `HerdrState.folder(name, path, toMsg)` delivers the paths that change in a
+  folder.
+
+#### Commands and side effects
+
+Views never run side effects. A view is a pure function of the model: it
+reads nothing from the host, writes nothing, does not call `Date.now()` and
+starts no work. Reads go through subscriptions, and every write goes through
+a Command returned from `init` or `update`.
+
+- `Command.make` wraps an Effect that returns a message, as `ScanUsage` does
+  with `Herdr.exec`. `Herdr.home`, `Herdr.exec`, `Herdr.readTextFile` and the
+  other `Herdr` effects need the gpui-kit host, which `Gpui.view` provides.
+- The host Commands are in `GpuiCommand`: `run(name, args)` calls a herdr
+  command such as `layout.resize`, `closeOverlay(id)`, `openOverlay(spec)`,
+  `notify(notification)`, `setShared(key, value)`, `setAgentOrder(addresses)`,
+  `focus(name)`, `scrollToItem(name, index, strategy)`, `copy(text)`,
+  `openUrl(url)`, `after(duration, message)` and `sequence(...steps)`.
+- Order. When one Command must finish before the next starts, spell it out
+  with `GpuiCommand.sequence`. A menu closes its overlay first and then runs
+  the chosen command:
+  `GpuiCommand.sequence(GpuiCommand.closeOverlay(id), GpuiCommand.run(command, args))`.
+  A mod that returns the two Commands separately does not state the order.
+- A host Command logs its own failure and returns no message. Use
+  `Command.make` when the mod must react to a failure.
+- `GpuiCommand.after(0, message)` defers work to a later turn. The `toast`
+  view closes its overlay from a zero-delay `after` and not from `init` itself.
+- A time stamp comes from `Clock` inside a Command, never from `Date.now()`
+  in a handler or view. A wheel handler that needs the time returns a Command
+  that reads `Clock` and answers with a message carrying the time.
+
+#### Storage and inertness
+
+`Storage.get(key, schema)`, `Storage.set(key, schema, value)` and
+`Storage.remove(key)` are the store operations on the mod's persistent store
+(`localStorage` in the mod runtime). `Storage.get` returns an `Option` of the
+decoded value. Reads never fail: a missing key, malformed JSON and JSON of the
+wrong shape are all `Option.none`. Run them inside a Command or `init`, never
+in the view. `Storage.prune(entries, keep)` does no I/O: it filters a record
+in memory, keeping the entries for which `keep(value, key)` is true, and is
+safe anywhere.
+
+`herdr-app check` loads the mod for real, so work with an effect outside the
+mod must be inert while `host.checking()` is true. `Storage.set` and
+`Storage.remove` skip the write, and `HerdrState.every` never ticks. A mod
+that runs a program from `init` still runs it (`the child runs for real` in
+the log), so keep such work cheap and safe.
+
+#### Props
+
+A component gets its props from, in order: the `props` option of
+`Gpui.view`, the props herdr passes to `init`, and `herdr.props()` (the
+layout block's `props`, and the `{ terminal, overlay }` of an overlay opened
+with `openOverlay`). Declare them in the component with a `props` Schema and
+read them in `init` and `view`.
+
+#### Several components in one mod
+
+`Gpui.viewBy(pick, options)` picks the component from the props at mount.
+`potb/main.js` picks a view this way (see "One mod for every view"), and the
+`sheet-side` view adds a second level: `sheetSide` in `sheet-side/view.js`
+returns `PopupMenu` when `props.menu` is set and otherwise `Top`, `Foot`,
+`AgentList` or `SpaceList` from `props.part`. The `focus` and `scroll`
+options are the union of what every picked component needs, and the type
+checker rejects a `pick` whose components use a handle missing from them.
+
+#### Typed view helpers
+
+A function that builds part of a view is made with `Gpui.helper`, so it is
+typed and carries the right requirements:
+
+```js
+const chip = Gpui.helper((h) => (text = "", color = tone.muted) =>
+  h.div.px(6).rounded(4).bg(color).children(text))
+```
+
+- With a message schema, `Gpui.helper(Message, (h) => ...)`, the tags can
+  listen with `.on(...)` and return that message.
+- Parameters need defaults (`text = ""`) because strict `checkJs` rejects an
+  untyped JavaScript parameter, and the default also gives the type.
+- JavaScript has no `as const`. For a literal type, decode it, for instance
+  `Schema.decodeUnknownSync(Schema.TemplateLiteral(["#", Schema.String]))` for
+  a hex color.
+- Keep helpers pure. Do not read the theme in one: pass `Gpui.themed(...)`.
+
+#### Theme
+
+`Gpui.themed((t) => t.muted)` gives a deferred theme value. The view runs
+once per model change, not once per theme change, so a color read at that
+point would go stale when the theme changes. A themed value is resolved when
+the tree is replayed into gpui-kit, in `render()`. `Gpui.mix(from, to,
+weight)` blends two colors inside a `themed` callback.
+
+#### Multi-file views
+
+Each view folder holds a `view.js` that exports its component, and may split
+into more `.js` files beside it, each importing `../lib/effect-gpui.js`.
+`sheet-side` and `sheet-tabs` do. herdr resolves `../` imports as long as
+they stay inside the mod folder. `potb/jsconfig.json` lists
+`"include": ["main.js", "*/*.js"]` with `"exclude": ["lib"]`, so every view
+file is checked while the generated `lib/` subfolder stays out. A file of
+helpers returns lists of Commands instead of calling `run`, and the component
+returns them from `update`.
+
+#### Why some views look the way they do
+
+These reasons used to live in comments in the plain-JavaScript mods.
+
+- `peek` is the bar over a peeked agent (an overlay the agents list
+  opens for a sub-agent, or a terminal address link): who it is and how it is
+  doing, "go to" reaches its pane (or, without one, keeps it as a tab of the
+  shown space) and close closes it. Its props are `{ terminal, overlay }`.
+  The icon comes from the app's program table: a one-color glyph or a
+  picture.
+- In `menu`, a kept sub-agent can go back under its parent, still
+  running. Once a terminal goes to its program, Shift+right-click still opens
+  this menu. A terminal shown outside a tab (a layout terminal block, a
+  window) has no pane to split, zoom or close, so its pane is the block's id.
+  The hint on the right is the key bound to the command, and
+  `pane.split:right` binds `pane.split` with `{ direction: "right" }`.
+- `new-menu` keeps a cache of installed agents per machine in
+  `shared('new-menu.agents')`. A result for a machine that is no longer
+  selected is dropped from the view but still written to the cache.
+- `sheet-tabs` keeps the commands it last sent in the model
+  (`widths.own`, `syncedMode`, `marginSent`), so it does not send the same
+  layout command again before the layout has caught up.
+- `ship-side` throttles scans in `update` (ship every 90 s, Linear every
+  180 s, skipped while a scan runs) and sizes its block with `layout.resize`
+  from the measured content height, deduped on the pixels in the model.
 
 ### Build
 
@@ -376,8 +678,10 @@ herdr refuses imports outside the mod folder, even through symlinks. The build
 output therefore cannot be linked into a mod. At activation, the
 `herdrEffectGpui` step in `modules/dev/herdr.nix` copies the files of
 `pkgs.effect-gpui` as real files into `mods/<name>/lib` of the checkout, for
-every mod whose `main.js` imports `./lib/effect-gpui.js`. It leaves unchanged
-files alone and removes stale ones. `lib/` is gitignored.
+every mod whose `main.js` imports `./lib/effect-gpui.js`. Today that is only
+`mods/potb`, whose views import it from the subfolders as
+`../lib/effect-gpui.js`. It leaves unchanged files alone and removes stale
+ones. `lib/` is gitignored.
 
 The copy happens only at activation (`nh darwin switch` or `nh os switch`). A
 new library build does not reach the mods until the next switch.
@@ -385,7 +689,7 @@ new library build does not reach the mods until the next switch.
 ### Typechecking a mod without herdr
 
 ```sh
-nix run .#darwinConfigurations.kerberos.pkgs.effect-gpui.typecheck -- modules/dev/herdr/mods/claude-usage
+nix run .#darwinConfigurations.kerberos.pkgs.effect-gpui.typecheck -- modules/dev/herdr/mods/potb
 nix build .#checks.aarch64-darwin.effect-gpui-mods
 ```
 
@@ -396,11 +700,12 @@ runs `tsc` with the mod's `jsconfig.json`. The second does that and
 `.#checks.x86_64-linux.effect-gpui-mods`.
 
 Each such mod commits a strict `jsconfig.json` (`checkJs`, `strict`,
-`exactOptionalPropertyTypes`). It lists only `main.js` in `include`, because
-herdr-app writes `gpui-kit.d.ts`, `herdr.d.ts` and its own `jsconfig.json` into
-the folder and the generated `lib/` must not be checked as source. The
-`.gitignore` of `modules/dev/herdr` keeps the committed `jsconfig.json` of
-`claude-usage` and ignores the generated ones.
+`exactOptionalPropertyTypes`). The one of `potb` includes `main.js` and
+`*/*.js` and excludes `lib`. It never lists the folder itself, because
+herdr-app writes `gpui-kit.d.ts`, `herdr.d.ts` and its own `jsconfig.json`
+into the folder and the generated `lib/` must not be checked as source. The
+`.gitignore` of `modules/dev/herdr` ignores generated `jsconfig.json` files
+everywhere except `mods/*/jsconfig.json`, and ignores `mods/*/lib/`.
 
 To edit the library itself, link the inputs into the checkout and then run
 `tsc` or `tsdown` there:
@@ -418,12 +723,51 @@ This creates `.effect`, `.effect-root`, `node_modules`, `gpui-kit.d.ts` and
 `effect-gpui-mods` and of the flake checks. To run it by hand on one mod:
 
 ```sh
-nix run .#darwinConfigurations.kerberos.pkgs.effect-gpui.checkMod -- modules/dev/herdr/mods/claude-usage
+nix run .#darwinConfigurations.kerberos.pkgs.effect-gpui.checkMod -- modules/dev/herdr/mods/potb
 ```
 
 It checks a staged copy, so the mod folder stays clean. A mod that runs a
-program, like claude-usage with `python3`, logs `the child runs for real`. That
-is a warning, not a failure.
+program, like the `claude-usage` view with `python3`, logs
+`the child runs for real`. That is a warning, not a failure. The check mounts
+`potb` with empty props, so it loads every view module but only mounts the
+placeholder view.
+
+### Mod tests
+
+The views themselves are covered by the node tests in a mod's `test/`
+folder, `test/*.test.mjs`. `effect-gpui-mods` runs them after the check, and
+by hand:
+
+```sh
+nix run .#nixosConfigurations.charon.pkgs.effect-gpui.testMod -- modules/dev/herdr/mods/potb
+```
+
+`mod-tool.sh test` stages the mod with the built library in `lib/`, next to a
+`node_modules` holding the library's host stubs (`herdr`, `gpui-kit`,
+`gpui-base`) and `effect-gpui-test`, which is the library's
+`test/support.mjs` (`fakeContext`, `mountView`, `settle`, `textOf`). Tests
+run under `build/lockdown.mjs`, so prototypes are frozen as in herdr-app.
+`HERDR_LAYOUTS` points at `modules/dev/herdr/app/layouts`.
+
+The `potb` tests:
+
+- `dispatch.test.mjs` checks that `pick` in `main.js` maps every view name,
+  the root `toast` props and the root `terminal_menu` props to their view,
+  and that every `potb` block in the layouts and every `openOverlay` of
+  `potb` in the sources resolves to a real view, not `Unknown`.
+- `views.test.mjs` mounts every layout block and every overlay against the
+  stub host and fails when a view renders a failure.
+- `helpers.test.mjs` covers pure helpers: `sheet-tabs/layout.js`,
+  `sheet-tabs/sidebar.js` and the space colors of `sheet-side/common.js`.
+- `space-colors.test.mjs` checks that the space list never assigns colors
+  before it has read `space.colors`. Its first `SpacesChanged` can be
+  handled before `ColorsChanged`, so the model carries `colorsLoaded` and
+  `paint` waits for it; otherwise a mount would overwrite the colors picked
+  in the popup.
+- `sheet-margin.test.mjs` checks that the tab bar retries the
+  `sheet-left-margin` fix. `GpuiCommand.run` swallows a failed command, so
+  every new layout sample clears `marginSent`, and a margin still wrong is
+  sent again.
 
 Never create a test mod under `~/.config/herdr-app/mods`: herdr-app docks
 every mod it finds into `layouts/potb.json`, and a scratch mod then stays in

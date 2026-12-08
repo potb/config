@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
-import { fakeContext, realSetTimeout, textOf } from "./support.mjs"
+import { byId, click, fakeContext, mountView, realSetTimeout, textOf, until } from "./support.mjs"
 
-const { Cause, Data, Effect, Exit, Gpui, Herdr, Layer, Schema, UiSchema } = await (await import("./support.mjs")).loadBundle()
+const { Cause, Data, Effect, Exit, Gpui, GpuiCommand, Herdr, Layer, Option, Schema, Storage, UiSchema } =
+  await (await import("./support.mjs")).loadBundle()
 
 class Broken extends Data.TaggedError("Broken") {}
 
@@ -66,4 +67,56 @@ while (!text.includes("the view broke")) {
   text = typeof rendered === "string" ? rendered : textOf(rendered)
 }
 view.close(cx)
-console.log("errors: TaggedError, Cause.pretty, HerdrError and a crashed view passed under frozen intrinsics")
+
+const throwing = (name) => () => {
+  throw new Error(`${name} is down`)
+}
+const downHost = Layer.succeed(Gpui.Host, {
+  run: throwing("run"),
+  notify: throwing("notify"),
+  openOverlay: throwing("openOverlay"),
+  closeOverlay: throwing("closeOverlay"),
+  setShared: throwing("setShared"),
+  setAgentOrder: throwing("setAgentOrder"),
+  hc: () => Promise.reject(new Error("hc is down")),
+  checking: () => false,
+  storageGet: () => "{broken",
+  storageSet: throwing("storageSet")
+})
+
+const hcExit = await Effect.runPromiseExit(Herdr.hc(["machine", "ls"]).pipe(Effect.provide(downHost)))
+const hcError = Cause.squash(hcExit.cause)
+assert.equal(hcError._tag, "HerdrError")
+assert.equal(hcError.operation, "hc machine ls")
+assert.equal(hcError.message, "hc is down")
+const closeExit = Effect.runSyncExit(Herdr.closeOverlay("o1").pipe(Effect.provide(downHost)))
+assert.equal(Cause.squash(closeExit.cause)._tag, "HerdrError")
+assert.ok(Option.isNone(Effect.runSync(Storage.get("k", Schema.Number).pipe(Effect.provide(downHost)))))
+
+const Survived = UiSchema.TaggedEnum({ Fire: {}, Ok: {} })
+const Survivor = Gpui.component({
+  name: "Survivor",
+  model: Schema.Struct({ ok: Schema.Number }),
+  message: Survived
+}).make({
+  init: () => ({ ok: 0 }),
+  update: {
+    Fire: ($) =>
+      $.run(
+        GpuiCommand.closeOverlay("o1"),
+        GpuiCommand.run("x"),
+        GpuiCommand.notify({ title: "t" }),
+        GpuiCommand.openOverlay({ mod: "m" }),
+        GpuiCommand.setShared("k", 1),
+        GpuiCommand.setAgentOrder([]),
+        GpuiCommand.after(0, Survived.Ok())
+      ),
+    Ok: ($) => $.evolve({ ok: $.model.ok + 1 })
+  },
+  view: (h, model) => h.div.id("fire").on("click", Survived.Fire()).children(`ok ${model.ok}`)
+})
+const survivor = await mountView(Gpui.view(Survivor, { layer: downHost }))
+click(byId(survivor.view.render(survivor.cx), "fire"))
+await until(() => textOf(survivor.view.render(survivor.cx)) === "ok 1", "the view to keep running after failed Commands")
+survivor.view.close(survivor.cx)
+console.log("errors: TaggedError, Cause.pretty, HerdrError, failed GpuiCommands and a crashed view passed under frozen intrinsics")
