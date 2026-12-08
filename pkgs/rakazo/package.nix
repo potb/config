@@ -12,7 +12,7 @@
     hash = "sha256-6uhZeW2FgtS0lJU3liuSADvQiSbIuuvQ7iCtbKQcwu0=";
   };
 
-  contents = appimageTools.extractType2 {inherit pname version src;};
+  contents = appimageTools.extract {inherit pname version src;};
 in
   appimageTools.wrapType2 {
     inherit pname version src;
