@@ -14,7 +14,7 @@
 
     mangohud
     amdgpu_top
-    nvtopPackages.amd
+    nvtop
     sysstat
     file
     protontricks
