@@ -6,9 +6,23 @@ export interface TimerContext {
 
 type Callback = (...args: ReadonlyArray<unknown>) => void
 
+type Start = (timer: Timer, run: () => void) => Task
+
+type Fallback = (run: () => void) => unknown
+
+interface Scheduled {
+  readonly start: Start
+  readonly run: () => void
+  readonly fallback: Fallback | undefined
+  readonly clear: ((handle: unknown) => void) | undefined
+  context: TimerContext | undefined
+  task: Task | undefined
+  handle: unknown
+}
+
 interface Registry {
   readonly contexts: Array<TimerContext>
-  readonly tasks: Map<number, Task>
+  readonly tasks: Map<number, Scheduled>
   next: number
   readonly fallback: {
     readonly setTimeout: ((f: Callback, ms?: number) => unknown) | undefined
@@ -18,7 +32,9 @@ interface Registry {
   }
 }
 
-const registryKey = Symbol.for("effect-gpui/timers")
+const registryKey = Symbol.for("effect-gpui/timers/v3")
+
+const ownerless = { owner: null }
 
 const globals = globalThis as unknown as Record<PropertyKey, unknown>
 
@@ -27,36 +43,66 @@ const original = <F>(name: string): F | undefined => {
   return typeof value === "function" ? (value.bind(globalThis) as F) : undefined
 }
 
-const schedule = (
-  registry: Registry,
-  start: (timer: Timer, run: () => void) => Task,
-  run: () => void,
-  fallback: (() => unknown) | undefined
-): number | unknown => {
+const place = (registry: Registry, scheduled: Scheduled): void => {
   const contexts = registry.contexts
   while (contexts.length > 0) {
     const context = contexts[contexts.length - 1]!
     try {
-      const id = ++registry.next
-      registry.tasks.set(id, start(context.timer, run))
-      return id
+      scheduled.task = scheduled.start(context.timer, scheduled.run)
+      scheduled.context = context
+      return
     } catch {
       contexts.pop()
     }
   }
-  if (fallback !== undefined) return fallback()
-  throw new Error("effect-gpui: no live gpui context to run a timer on")
+  scheduled.context = undefined
+  scheduled.task = undefined
+  if (scheduled.fallback === undefined) throw new Error("effect-gpui: no live gpui context to run a timer on")
+  scheduled.handle = scheduled.fallback(scheduled.run)
 }
 
-const cancel = (registry: Registry, handle: unknown, fallback: ((handle: unknown) => void) | undefined): void => {
-  if (typeof handle === "number" && registry.tasks.has(handle)) {
-    const task = registry.tasks.get(handle)!
-    registry.tasks.delete(handle)
+const stopScheduled = (scheduled: Scheduled): void => {
+  const task = scheduled.task
+  scheduled.task = undefined
+  if (task !== undefined) {
     try {
       task.cancel()
     } catch {
       return
     }
+    return
+  }
+  if (scheduled.handle !== undefined) scheduled.clear?.(scheduled.handle)
+  scheduled.handle = undefined
+}
+
+const schedule = (
+  registry: Registry,
+  start: Start,
+  body: (id: number) => void,
+  fallback: Fallback | undefined,
+  clear: ((handle: unknown) => void) | undefined
+): number => {
+  const id = ++registry.next
+  const scheduled: Scheduled = {
+    start,
+    run: () => body(id),
+    fallback,
+    clear,
+    context: undefined,
+    task: undefined,
+    handle: undefined
+  }
+  place(registry, scheduled)
+  registry.tasks.set(id, scheduled)
+  return id
+}
+
+const cancel = (registry: Registry, handle: unknown, fallback: ((handle: unknown) => void) | undefined): void => {
+  if (typeof handle === "number" && registry.tasks.has(handle)) {
+    const scheduled = registry.tasks.get(handle)!
+    registry.tasks.delete(handle)
+    stopScheduled(scheduled)
     return
   }
   if (handle !== undefined && fallback !== undefined) fallback(handle)
@@ -79,27 +125,28 @@ const install = (): Registry => {
   Object.defineProperty(globalThis, registryKey, { value: registry, enumerable: false, configurable: false })
   const fallback = registry.fallback
   globals["setTimeout"] = (f: Callback, ms = 0, ...args: ReadonlyArray<unknown>) => {
-    let id = 0
-    const run = () => {
-      registry.tasks.delete(id)
-      f(...args)
-    }
-    const handle = schedule(
+    const delay = Math.max(0, Number(ms) || 0)
+    return schedule(
       registry,
-      (timer, body) => timer.after(Math.max(0, Number(ms) || 0), body),
-      run,
-      fallback.setTimeout === undefined ? undefined : () => fallback.setTimeout!(() => f(...args), ms)
+      (timer, run) => timer.after(delay, run, ownerless),
+      (id) => {
+        registry.tasks.delete(id)
+        f(...args)
+      },
+      fallback.setTimeout === undefined ? undefined : (run) => fallback.setTimeout!(run, delay),
+      fallback.clearTimeout
     )
-    if (typeof handle === "number") id = handle
-    return handle
   }
-  globals["setInterval"] = (f: Callback, ms = 0, ...args: ReadonlyArray<unknown>) =>
-    schedule(
+  globals["setInterval"] = (f: Callback, ms = 0, ...args: ReadonlyArray<unknown>) => {
+    const period = Math.max(1, Number(ms) || 0)
+    return schedule(
       registry,
-      (timer, body) => timer.every(Math.max(1, Number(ms) || 0), body),
+      (timer, run) => timer.every(period, run, ownerless),
       () => f(...args),
-      fallback.setInterval === undefined ? undefined : () => fallback.setInterval!(() => f(...args), ms)
+      fallback.setInterval === undefined ? undefined : (run) => fallback.setInterval!(run, period),
+      fallback.clearInterval
     )
+  }
   globals["clearTimeout"] = (handle: unknown) => cancel(registry, handle, fallback.clearTimeout)
   globals["clearInterval"] = (handle: unknown) => cancel(registry, handle, fallback.clearInterval)
   return registry
@@ -107,11 +154,24 @@ const install = (): Registry => {
 
 const registry = install()
 
+const release = (context: TimerContext): void => {
+  const contexts = registry.contexts
+  const at = contexts.indexOf(context)
+  if (at < 0) return
+  contexts.splice(at, 1)
+  for (const [id, scheduled] of registry.tasks) {
+    if (scheduled.context !== context) continue
+    stopScheduled(scheduled)
+    try {
+      place(registry, scheduled)
+    } catch {
+      registry.tasks.delete(id)
+    }
+  }
+}
+
 export const installTimers = (context: TimerContext): () => void => {
   const contexts = registry.contexts
   if (!contexts.includes(context)) contexts.push(context)
-  return () => {
-    const at = contexts.indexOf(context)
-    if (at >= 0) contexts.splice(at, 1)
-  }
+  return () => release(context)
 }

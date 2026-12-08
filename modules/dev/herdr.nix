@@ -75,7 +75,7 @@
       '';
     };
   in {
-    home.packages = [pkgs.herdr-app];
+    home.packages = [pkgs.herdr-app pkgs.herdr-core];
 
     home.file =
       lib.listToAttrs (map (name: {
