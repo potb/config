@@ -2,9 +2,9 @@
   home = {pkgs, ...}: let
     vercel = pkgs.buildNpmPackage {
       pname = "vercel";
-      version = "65.8.0";
+      version = "68.9.0";
       src = ./vercel;
-      npmDepsHash = "sha256-lFY9qnaR71OyXpSES67+JyC87n37Rk6pdcCWZEY1CTs=";
+      npmDepsHash = "sha256-18rAPaKsWiP6Z01EM8ZODujCMYf9j0D5kK9XPQarojA=";
       npmFlags = ["--ignore-scripts"];
       dontNpmBuild = true;
       postInstall = ''

@@ -284,12 +284,32 @@ from the lockfile in `modules/dev/vercel/`, and both hosts get it in
 `/etc/profiles/per-user/potb/bin`, which is on herdr-app's `PATH`. Its `bin`
 entries link straight to `dist/vc.js`, because `ai-spend.mjs` resolves the path
 with `realpathSync` and runs it with its own `node`: a shell wrapper would not
-load. Install scripts are skipped (`--ignore-scripts`): esbuild and koffi come
-with their prebuilt binaries. To update, change the version in
+load. Install scripts are skipped (`--ignore-scripts`): the only binary that
+runs comes prebuilt in the platform's `@vercel/vc-native-*` package. To update, change the version in
 `modules/dev/vercel/package.json` and in `vercel.nix`, run
 `npm install --package-lock-only --ignore-scripts` there, and replace
 `npmDepsHash` with the hash the build reports. Without any `vercel`, the mod
 shows "vercel CLI missing".
+
+Since 68, `dist/vc.js` is a launcher that runs the prebuilt binary of the
+platform's `@vercel/vc-native-*` package. On NixOS that binary loads through
+`programs.nix-ld`. The JavaScript CLI, `@vercel/cli-support`, and its whole
+dependency tree are only installed on platforms without a native binary, so
+they are absent from both hosts, but they stay in the lockfile and Dependabot
+reports them. The `overrides` in `package.json` lift those dependencies to the
+newest release of the major each parent declares, for `tar`, `path-to-regexp`,
+`minimatch`, `zod`, `smol-toml`, `js-yaml` and `ajv`. `tar` stays on 7: tar 8
+breaks the stream `extract` that `@vercel/fun` uses. Keying an override by
+major (`tar@7`) keeps a parent on another major out of its reach. `undici` is
+the one override that crosses a major, from 5 to 6, and only under
+`@vercel/cli-support` and `@vercel/node`, which pin 5.x copies:
+`@vercel/node` uses only `request` and `Headers`, which undici 6 still
+exports, `@vercel/cli-support` bundles its own copy and never loads it, and
+the change drops the `@fastify/busboy` that only undici 5 pulls in. `npm
+audit` still reports the advisories that only tar 8, minimatch 11 and glob 14
+fix, since moving to those majors would break their parents. On a version bump, check each
+override against the new lockfile and drop the ones the release has caught up
+with.
 
 **Sign-ins that stay interactive.** Session tokens that a tool gets by signing
 in are state, not configuration, and stay out of Nix. On a new machine, and on
