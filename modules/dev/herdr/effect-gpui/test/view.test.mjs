@@ -28,7 +28,7 @@ const Counter = Gpui.component({
       h.row.text_size(13).children(`count ${model.count}`),
       h.div.cursor_pointer().hover(Gpui.themed(() => (style) => style.bg("#abcdef"))).on("click", Message.Clicked())
         .children("+1"),
-      h.div.on("click", Message.Resized()).children("resize")
+      h.div.id("resize").on("click", Message.Resized()).children("resize")
     )
 })
 
@@ -64,6 +64,7 @@ assert.equal(typeof hover, "function", "a themed callback style resolves to the 
 
 const resize = find(root, (element) => element.kind === "div" && textOf(element) === "resize")
 assert.deepEqual(methods(resize), ["id", "on_click", "children"], "a click adds no cursor style on its own")
+assert.equal(resize.calls[0][1][0], "resize", "an explicit id replaces the default one")
 
 view.render(cx)
 assert.equal(seen.length, 2, "a themed value resolves again on the next render, so it follows theme switches")

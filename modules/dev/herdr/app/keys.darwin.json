@@ -44,6 +44,9 @@
     "cmd-8": "tab.select:8",
     "cmd-9": "tab.select:9"
   },
+  "layout:potb": {
+    "cmd-t": "potb.new-tab"
+  },
   "terminal": {
     "cmd-f": "terminal.search",
     "cmd-a": "terminal.select_all",

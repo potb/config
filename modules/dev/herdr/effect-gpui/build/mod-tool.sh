@@ -1,7 +1,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: mod-tool.sh typecheck|check <libDir> <modDir>..." >&2
+  echo "usage: mod-tool.sh typecheck|check|test <libDir> <modDir>..." >&2
   exit 2
 }
 
@@ -11,7 +11,7 @@ lib=$2
 shift 2
 
 case "$mode" in
-  typecheck | check) ;;
+  typecheck | check | test) ;;
   *) usage ;;
 esac
 
@@ -25,6 +25,30 @@ stage() {
   chmod -R u+w "$work"
 }
 
+tool=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+runTests() {
+  local mod=$1 work=$2 root
+  root=$(dirname "$work")
+  mkdir -p "$root/node_modules/effect-gpui-test"
+  cp -R "$tool/stubs/." "$root/node_modules/"
+  cp "$tool/../test/support.mjs" "$root/node_modules/effect-gpui-test/index.js"
+  echo '{"name":"effect-gpui-test","private":true,"type":"module","exports":"./index.js"}' \
+    > "$root/node_modules/effect-gpui-test/package.json"
+  chmod -R u+w "$root/node_modules"
+  local failed=0
+  for test in "$work"/test/*.test.mjs; do
+    [ -e "$test" ] || continue
+    if node --import "$tool/lockdown.mjs" "$test" "$work/lib"; then
+      echo "ok test $mod $(basename "$test")"
+    else
+      echo "failed test $mod $(basename "$test")" >&2
+      failed=1
+    fi
+  done
+  return "$failed"
+}
+
 status=0
 for mod in "$@"; do
   mod=${mod%/}
@@ -33,9 +57,13 @@ for mod in "$@"; do
     status=1
     continue
   fi
-  work=$(mktemp -d "${TMPDIR:-/tmp}/effect-gpui-mod.XXXXXX")
+  scratch=$(mktemp -d "${TMPDIR:-/tmp}/effect-gpui-mod.XXXXXX")
+  work="$scratch/$(basename "$mod")"
+  mkdir "$work"
   stage "$mod" "$work"
-  if [ "$mode" = typecheck ]; then
+  if [ "$mode" = test ]; then
+    runTests "$mod" "$work" || status=1
+  elif [ "$mode" = typecheck ]; then
     if [ ! -f "$work/jsconfig.json" ]; then
       echo "effect-gpui: $mod has no jsconfig.json" >&2
       status=1
@@ -53,6 +81,6 @@ for mod in "$@"; do
       status=1
     fi
   fi
-  rm -rf "$work"
+  rm -rf "$scratch"
 done
 exit "$status"

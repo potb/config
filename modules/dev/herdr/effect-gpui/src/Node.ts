@@ -4,6 +4,7 @@ import type * as View from "effect/ui/View"
 export interface GNodeEvents {
   readonly handlers: Readonly<Record<string, View.Handler<unknown, any>>>
   readonly dispatch: Renderer.Dispatch
+  readonly options: Readonly<Record<string, View.EventOptions>>
 }
 
 export interface GNode {

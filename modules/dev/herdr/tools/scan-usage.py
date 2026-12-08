@@ -1,3 +1,4 @@
+import glob
 import json
 import os
 import select
@@ -5,45 +6,79 @@ import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
-CACHE = os.path.expanduser("~/.config/herdr-app/data/usage/usage.json")
+HOME = os.path.expanduser("~")
+CACHE_DIR = os.path.join(HOME, ".config/herdr-app/data/usage")
 FRESH_S = 240
 WAIT_S = 20
 REQUEST = {"type": "control_request", "request_id": "herdr-usage", "request": {"subtype": "get_usage", "skip_behaviors": True}}
 
 
-def cached():
+def accounts():
+    found = [{"key": "default", "dir": None, "config": os.path.join(HOME, ".claude.json")}]
+    for d in sorted(glob.glob(os.path.join(HOME, ".claude-*"))):
+        config = os.path.join(d, ".claude.json")
+        if os.path.isdir(d) and os.path.isfile(config):
+            found.append({"key": os.path.basename(d).lstrip("."), "dir": d, "config": config})
+    for acc in found:
+        acc["name"] = name_of(acc)
+    return found
+
+
+def name_of(acc):
     try:
-        with open(CACHE) as f:
+        with open(acc["config"]) as f:
+            email = (json.load(f).get("oauthAccount") or {}).get("emailAddress") or ""
+        if email:
+            return email
+    except Exception:
+        pass
+    return acc["key"]
+
+
+def cache_path(acc):
+    return os.path.join(CACHE_DIR, f"usage-{acc['key']}.json")
+
+
+def cached(acc):
+    try:
+        with open(cache_path(acc)) as f:
             return json.load(f)
     except Exception:
         return None
 
 
-def out(obj):
+def result(acc, obj):
+    obj["name"] = acc["name"]
     if "error" in obj:
-        old = cached()
+        old = cached(acc)
         if old and old.get("limits"):
             old["staleError"] = obj["error"]
-            sys.stdout.write(json.dumps(old))
-            return
+            old["name"] = acc["name"]
+            return old
     obj["ts"] = int(time.time() * 1000)
     if "error" not in obj:
-        os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-        with open(CACHE + ".tmp", "w") as f:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        path = cache_path(acc)
+        with open(path + ".tmp", "w") as f:
             json.dump(obj, f)
-        os.replace(CACHE + ".tmp", CACHE)
-    sys.stdout.write(json.dumps(obj))
+        os.replace(path + ".tmp", path)
+    return obj
 
 
-def ask_claude():
+def ask_claude(acc):
     claude = shutil.which("claude")
     if not claude:
         return None, "claude CLI not found"
+    env = dict(os.environ)
+    env.pop("CLAUDE_CONFIG_DIR", None)
+    if acc["dir"]:
+        env["CLAUDE_CONFIG_DIR"] = acc["dir"]
     proc = subprocess.Popen(
         [claude, "-p", "--safe-mode", "--no-session-persistence",
          "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, cwd="/tmp",
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, cwd="/tmp", env=env,
     )
     try:
         proc.stdin.write(json.dumps(REQUEST) + "\n")
@@ -69,16 +104,16 @@ def ask_claude():
         proc.wait()
 
 
-def main():
-    old = cached()
-    if old and old.get("limits") and time.time() * 1000 - old.get("ts", 0) < FRESH_S * 1000:
-        sys.stdout.write(json.dumps(old))
-        return
-    resp, err = ask_claude()
+def scan(acc):
+    old = cached(acc)
+    if old and old.get("limits") and 0 <= time.time() * 1000 - old.get("ts", 0) < FRESH_S * 1000:
+        old["name"] = acc["name"]
+        return old
+    resp, err = ask_claude(acc)
     if err:
-        return out({"error": err})
+        return result(acc, {"error": err})
     if not resp.get("rate_limits_available"):
-        return out({"error": "no plan limits"})
+        return result(acc, {"error": "no plan limits"})
     data = resp.get("rate_limits") or {}
 
     limits = []
@@ -97,7 +132,14 @@ def main():
             "severity": lim.get("severity"),
             "active": bool(lim.get("is_active")),
         })
-    out({"limits": limits})
+    return result(acc, {"limits": limits})
+
+
+def main():
+    accs = accounts()
+    with ThreadPoolExecutor(max_workers=len(accs)) as pool:
+        found = list(pool.map(scan, accs))
+    sys.stdout.write(json.dumps({"accounts": found}))
 
 
 main()

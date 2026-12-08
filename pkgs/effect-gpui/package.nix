@@ -14,6 +14,9 @@
 }: let
   root = ../../modules/dev/herdr/effect-gpui;
   modsRoot = ../../modules/dev/herdr/mods;
+  layouts = ../../modules/dev/herdr/app/layouts;
+  keys = ../../modules/dev/herdr/app/keys.json;
+  keysDarwin = ../../modules/dev/herdr/app/keys.darwin.json;
 
   effectPackage = lib.importJSON "${effect}/packages/effect/package.json";
   version = "${effectPackage.version}-${effect.shortRev}";
@@ -34,7 +37,7 @@
     fileset = lib.fileset.difference root (lib.fileset.unions generated);
   };
 
-  modTool = root + "/build/mod-tool.sh";
+  modTool = "${src}/build/mod-tool.sh";
 
   prepare = ''
     export HOME=$TMPDIR
@@ -149,7 +152,7 @@
     inherit entry testDir;
     control = false;
     passthru = {
-      inherit typecheck checkMod dev;
+      inherit typecheck checkMod testMod dev;
       tests = {
         inherit mods;
         frozen-smoke = library {
@@ -171,6 +174,17 @@
     name = "effect-gpui-check-mod";
     runtimeInputs = [herdr-app];
     text = ''exec ${bash}/bin/bash ${modTool} check ${package} "$@"'';
+  };
+
+  testMod = writeShellApplication {
+    name = "effect-gpui-test-mod";
+    runtimeInputs = [nodejs];
+    text = ''
+      export HERDR_LAYOUTS=${layouts}
+      export HERDR_KEYS=${keys}
+      export HERDR_KEYS_DARWIN=${keysDarwin}
+      exec ${bash}/bin/bash ${modTool} test ${package} "$@"
+    '';
   };
 
   dev = writeShellApplication {
@@ -220,10 +234,11 @@
     if effectMods == []
     then runCommand "effect-gpui-mods" {} "touch $out"
     else
-      runCommand "effect-gpui-mods" {nativeBuildInputs = [typecheck checkMod];} ''
+      runCommand "effect-gpui-mods" {nativeBuildInputs = [typecheck checkMod testMod];} ''
         export HOME=$TMPDIR
         effect-gpui-typecheck ${modDirs}
         effect-gpui-check-mod ${modDirs}
+        effect-gpui-test-mod ${modDirs}
         touch $out
       '';
 in

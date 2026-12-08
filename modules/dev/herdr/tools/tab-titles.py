@@ -38,6 +38,8 @@ def live_sessions():
             pid = int(d.get("pid") or n[:-5])
         except Exception:
             continue
+        if d.get("kind", "interactive") != "interactive":
+            continue
         sid = d.get("sessionId")
         term = terminal_of(pid) if sid else None
         if term:

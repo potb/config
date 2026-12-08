@@ -3,4 +3,4 @@ herdr.d.ts
 jsconfig.json
 __pycache__/
 mods/*/lib/
-!mods/claude-usage/jsconfig.json
+!mods/potb/jsconfig.json
