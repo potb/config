@@ -15,12 +15,24 @@ export const loadBundle = () => import(pathToFileURL(join(distDir, "effect-gpui.
 
 export const sleep = (ms) => new Promise((resolve) => realSetTimeout(resolve, ms))
 
+const ownedBy = new Map()
+
+const ownedTasks = (owner) => {
+  let tasks = ownedBy.get(owner)
+  if (tasks === undefined) {
+    tasks = new Set()
+    ownedBy.set(owner, tasks)
+  }
+  return tasks
+}
+
 export const fakeContext = () => {
-  const tasks = new Set()
   const alive = () => {
     if (cx.disposed) throw new Error("the view of this context is closed")
   }
-  const track = (cancel) => {
+  const ownerOf = (opts) => (opts !== undefined && "owner" in opts ? opts.owner : cx)
+  const track = (cancel, owner = cx) => {
+    const tasks = owner === null ? new Set() : ownedTasks(owner)
     let live = true
     const task = {
       cancel() {
@@ -37,6 +49,9 @@ export const fakeContext = () => {
     }
     tasks.add(task)
     return task
+  }
+  const dropOwned = () => {
+    for (const task of [...ownedTasks(cx)]) task.cancel()
   }
   const cx = {
     notifications: 0,
@@ -82,7 +97,7 @@ export const fakeContext = () => {
       return handle
     },
     timer: {
-      after(ms, handler) {
+      after(ms, handler, opts) {
         alive()
         cx.afters++
         let task
@@ -91,17 +106,17 @@ export const fakeContext = () => {
           task.finish()
           handler(cx)
         }, ms)
-        task = track(() => realClearTimeout(handle))
+        task = track(() => realClearTimeout(handle), ownerOf(opts))
         return task
       },
-      every(ms, handler) {
+      every(ms, handler, opts) {
         alive()
         cx.everys++
         let task
         const handle = realSetInterval(() => {
           if (!task.is_done()) handler(cx)
         }, ms)
-        task = track(() => realClearInterval(handle))
+        task = track(() => realClearInterval(handle), ownerOf(opts))
         return task
       }
     },
@@ -111,9 +126,12 @@ export const fakeContext = () => {
       Promise.resolve().then(() => body(cx))
       return { cancel() {}, is_done: () => false }
     },
+    drop() {
+      dropOwned()
+    },
     dispose() {
       cx.disposed = true
-      for (const task of [...tasks]) task.cancel()
+      dropOwned()
     }
   }
   return cx

@@ -23,7 +23,7 @@ const NO_PROPS = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Un
 
 export const pick = (props = NO_PROPS) => {
   switch (props.view) {
-    case "sheet-side": return sheetSide(Boolean(props.menu), typeof props.part === "string" ? props.part : "spaces")
+    case "sheet-side": return sheetSide(Boolean(props.menu), typeof props.part === "string" ? props.part : "tree")
     case "sheet-tabs": return SheetTabs
     case "menu": return Menu
     case "new-menu": return NewMenu
@@ -42,5 +42,5 @@ export const pick = (props = NO_PROPS) => {
 
 export default Gpui.viewBy(pick, {
   focus: ["sidebar-menu", "terminal-menu", "new-menu"],
-  scroll: ["menu", "spaces", "tabs"]
+  scroll: ["tree", "tabs"]
 })

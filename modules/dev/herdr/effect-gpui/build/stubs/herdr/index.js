@@ -121,3 +121,18 @@ export const window = () => state.window
 export const settings = () => state.settings
 export const keys = () => state.keys
 export const updates = () => state.updates
+
+const queuedCommands = []
+const commandWaiters = []
+
+export const nextCommand = () =>
+  new Promise((resolve) => {
+    if (queuedCommands.length > 0) resolve(queuedCommands.shift())
+    else commandWaiters.push(resolve)
+  })
+
+export const sendCommand = (command) => {
+  const waiter = commandWaiters.shift()
+  if (waiter) waiter(command)
+  else queuedCommands.push(command)
+}

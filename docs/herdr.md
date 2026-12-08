@@ -147,21 +147,31 @@ what was observed: the mod kept running its old files.
 - The `potb` layout follows herdr-app 0.1.20's default layout (`main.json`,
   the "sheet" design) and swaps in the `potb` views.
   The `sheet-side` view is the sidebar, split over `view.js`, `chrome.js`
-  (top and foot), `agent-list.js`, `space-list.js` and `popup-menu.js`:
-  `view.js` picks the component from the block's `part` prop. Its Agents
-  part is always grouped by space, with no heading or sort button. Groups
-  split by git repo, labelled with the repo name (`owner/repo` from the
-  origin remote). Tabs with no agent show as shell rows, and when a remote
-  machine is known the list is split into machine sections ("This machine"
-  first), whose `+` opens the `new-menu` view. Its Spaces part keeps a space
-  named `home` on this machine at all times: when the last local space
-  closes, it creates a new one in the background.
-  The `sheet-tabs` view is the tab bar: right-click opens the `menu` view,
+  (top and foot), `tree.js` with `tree-model.js` (the repo tree) and
+  `popup-menu.js`: `view.js` picks the component from the block's `part`
+  prop. The repo tree is described in "The repo tree" below.
+  The sidebar has no search box, no "Spaces" title with its `+`, and no
+  fold button: new tabs come from the tab bar, the repo headers and the
+  new tab key, and the palette from its key. The `top` part draws nothing
+  and only remembers the sidebar width. Its block (`sidebar-top`) stays
+  only on macOS with the system titlebar off, where it keeps room for the
+  traffic lights; elsewhere the tree hides it with `layout.hide` and shows
+  it again when the window needs it (`topWanted` in `common.js`).
+  The `sheet-tabs` view is the tab bar. It never shows the Changes panel
+  button, whatever `workspace.panels` holds; Files follows that setting.
+  Right-click opens the `menu` view,
   `+` opens the `new-menu` view, and unnamed tabs take the Claude session
-  title from `tools/tab-titles.py` when the terminal title says nothing. Pane
+  title from `tools/tab-titles.py` when the terminal title says nothing.
+  Tab names come from one function, `tabLabel` in `sheet-side/common.js`:
+  a named tab keeps its name; an unnamed one takes the terminal title when
+  it tells something, else the session title, else the program name
+  (`zsh`). The tab bar shares the session titles under the
+  `potb.tab-titles` key, and the sidebar names its rows with the same
+  function. A tab with several panes gets one sidebar row per pane, each
+  named from its own title before falling back to the tab's name. Pane
   headers use the shipped `sheet-pane`, and the shipped `tabs` and `pane`
   assets stay with herdr-app. The `ship-side`, `claude-usage` and `ai-spend`
-  views sit under the agents list. `toast` is the toast, `peek` the bar over
+  views sit under the repo tree. `toast` is the toast, `peek` the bar over
   a peeked sub-agent or terminal address, `menu` the terminal right-click
   menu and `new-menu` the new tab and space picker.
 - State that herdr-app writes (`data/`, `shared.json` apart from its `layout`
@@ -169,9 +179,285 @@ what was observed: the mod kept running its old files.
   `window.json`, `windows.json`, `seen.json`, `installed.json`, `telemetry/`,
   `frame/`, `update-notes*`, the `layouts/.state` folder) stays out of the
   repo, and so does `programs.json`. The settings, keys, layout and theme
-  that are owned here are covered in the next section.
+  that are owned here are covered in "Settings, keys, layouts and themes"
+  below.
 - After `herdr-app check ~/.config/herdr-app/mods/<name>`, also look at the
   mod in the app. `herdr-app status` lists reload errors.
+
+### The repo tree (sheet-side)
+
+The sidebar works on one model: one space per git repo that runs an agent.
+
+- A repo is identified by its git common dir on its machine
+  (`git rev-parse --git-common-dir`), so a main checkout and all of its
+  worktrees are the same repo. Its name is `owner/repo` from the `origin`
+  remote, or the base name of the main worktree when there is no usable
+  origin. A repo with no usable origin whose folder is called `home` is named
+  after the full path of its main worktree instead, so it never takes the
+  name of the `home` space below, which is found by name.
+  `potb/repo/repo.js` resolves a folder to a repo (`resolve`) and
+  keeps nothing itself: callers hold the cache, keyed by machine and folder.
+- Worktrees of a repo are tabs inside that repo's space, not spaces of their
+  own.
+- A space called `home` always exists on this machine, for anything outside
+  a repo. The tree shows it without a name.
+- A repo space exists for agents. `standingRepo` in `repo.js` gives the
+  repo a space stands for, and `owns` says a space owns a repo when that is
+  the one. A space other than `home` stands for the repo of its own folder
+  when that folder is in a repo; only when it is not (or is not resolved
+  yet) does the repo of its first terminal count. The space stands for that
+  repo when it is named after the repo (a name someone gave it, as `route`
+  does) or holds an agent whose folder is in the repo, and for none
+  otherwise. A `cd` of its first terminal never changes the repo of a space
+  opened in a repo, and an agent launched in another repo from one of its
+  shells does not make it stand for that other repo. A space opened
+  elsewhere, such as one in `~/Downloads`, whose shell later goes into a
+  repo, does not own that repo.
+- `route` in `repo.js` turns a folder into the tab or space to open. A
+  folder in a repo with an owner gets `tab.new` in that space. A folder in a
+  repo with no owner gets `space.new` named after the repo only when an
+  agent is launched (the target has an `argv`). A plain shell there is
+  treated like a folder outside any repo: on this machine it gets a tab in
+  `home` (or a new `home`); on a remote machine it gets a tab in a space of
+  that machine that owns no repo, the active one first, and an unnamed
+  `space.new` only when there is none.
+- A tab that already exists moves only when an agent is launched in it
+  ("Moving a new agent's tab" below). A shell's `cd` never moves anything,
+  so a shell can sit in a space of another repo, and two herdr spaces can
+  still hold the same repo.
+
+The rules, in the owner's words: a shell opened in the config space shows
+under config; after a `cd` into another repo it still shows under config;
+once an agent is launched in it, its tab moves to that other repo's space.
+
+The tree follows spaces, never the live folder of a terminal. The `tree`
+part of `sheet-side` (`tree.js`, with the pure grouping in `tree-model.js`)
+is one list:
+
+- Every tab gives one row, its lead: each agent in it with its status, how
+  long it has been in that status, its pin and its helpers, or its shell
+  when it has no agent. Clicking a row runs `space.select` for its space and
+  `pane.focus` for its pane.
+- Each row goes under the group of the space that holds its tab, whatever
+  folder its terminals `cd` into, and an agent that changes folder after
+  its launch stays there too. `repoOfSpace` in `tree-model.js` gives the
+  repo a space stands for (`standingRepo`, above), so a repo space keeps
+  its header when its first or only terminal leaves the repo. Each space
+  folder is resolved for this, next to the folders of the panes.
+- A space with a repo puts its rows under that repo's header. Two spaces
+  that stand for the same repo merge under one header. Within a header, a
+  row whose own folder is in a worktree of that same repo sits under a
+  sub-header with the worktree's branch; any other row (main checkout,
+  another repo, no repo, not resolved yet) sits directly under the header.
+  Headers come in the order of their first tab. A repo that no space
+  stands for has no header, even when a terminal went into it.
+- A space with no repo, other than `home`, gets a header named after it,
+  such as one opened in `~/Downloads` or a space opened in a worktree of a
+  repo it does not own. That header is owned by its space. Only the rows of
+  `home` have no header and come last. On a remote machine the same rules
+  hold, except that rows of a space with no repo stay with that machine's
+  unnamed rows.
+- A click on a header folds or unfolds it and selects nothing: a row
+  click selects its space. On an owned header the click is a press and
+  release without a drag (`DragEnd` with the header's `fold` key).
+- A header is owned by its space (the first one when two merge). That
+  space gives the header its colour or letter mark, its drag to reorder
+  (`space.move`, within one machine), and its right-click space menu.
+- Every herdr space that owns no header, other than `home`, gets a slim
+  line of its own at the end of its machine section, after the home rows:
+  the second space of a merged repo header, a space on a remote machine
+  with no repo, and a space with no terminal at all. The
+  line carries what the old Spaces list offered: its mark and name, a click
+  that selects it, a drag to reorder it and the right-click space menu
+  (rename, close).
+- A header shows the ahead and behind counts of its main checkout, a
+  worktree sub-header those of the worktree. `+` on a header opens a tab
+  in the header's space: at the repo's main checkout on a repo header,
+  whatever folder its first row happens to be in, and at the folder of its
+  first row on the header of a space with no repo. It never creates a
+  space. Every header has a space, and `routeStepsOf` opens nothing for a
+  key with none, such as the home rows, which have no header. Folding a
+  header is kept in `localStorage` (`tree.folded`), next to the folded
+  machines, the folded helpers, pins waiting to be written and the status
+  times.
+- Pinned agents leave their repo for a "Pinned" group at the top.
+- The tree is always split into machine sections, "This computer" first,
+  then every machine `hc machine ls` knows, even one with no space. Each
+  section header has its `+` (the `new-menu` view on that machine), folds
+  on click, opens the machines settings on right-click, and carries the
+  reconnect and login hints of the former Spaces list. Headers and rows of
+  a section sit one indent step in. Every line of the tree (machine,
+  pinned, repo and space headers, worktrees, agents, shells, helpers,
+  status lines) is built on `lineBox` in `tree.js`: 30 px high, left padding from its depth
+  (`indentOf`, 14 px a step), a 15 px `lead`
+  slot for its icon or mark so labels line up, and 20 px `action` buttons
+  for `+`, folds and pins. Text sizes are those of the lines before the
+  unification: rows and repo headers inherit 13 px, the machine header is
+  an 11 px dim label, worktree, Pinned and "Add machine" lines 11.5 px. Helpers sit one step under their agent.
+  Outside rail mode, tree guides join each line to its parent: `guided`
+  computes, for every depth level of a line, a `├`, `└`, `│` or nothing
+  from the lines below it, and `guideMarks` draws them as absolute 1.5 px
+  borders in the line's own box. A vertical starts 10 px above the box so
+  it reaches the parent's icon across the 4 px header margins, which keeps
+  the lines continuous. An "Add machine" line ends the list
+  and opens the `machine-add` dialog. This replaces the machine picker that
+  sat in the sidebar foot, which now only holds the settings button.
+- In rail mode each header is a mark and each row an icon.
+
+Resolving folders. Each place (machine and folder of a tab's lead pane, of
+each space's first terminal and of each space's own folder) is resolved
+once with `resolve` plus
+`git rev-list --left-right --count HEAD...@{upstream}`, six at a time. A
+place is resolved again only when something says it changed: a write under
+a local repo's common dir (`watchFolder`), a pane in that repo that stops
+working, or its machine's layout coming back. There is no periodic recheck.
+A failed resolve (a machine that does not answer) is not cached, and is
+retried when that machine comes back. A row whose folder, or whose space's
+first terminal or own folder, is not resolved yet stays hidden for up to
+1.5 s and then shows under its space's header, so new
+tabs do not flash under the wrong header; the 250 ms reveal tick runs only
+while such a row exists.
+
+The space `home` is kept by a 1 s tick: when this machine's layout is ready
+and it has no `home` space (other spaces do not count), the tree runs
+`space.new { name: "home", folder, focus: false }`, at most every 5 s. The
+folder is `Herdr.home`, read at start: without it herdr opens the new space
+in the focused pane's folder, and the home shell then lands under whatever
+repo that pane is in. Until the folder is known the tick waits.
+
+#### Moving a new agent's tab
+
+herdr has no command that moves a tab to another space, but a terminal can
+be parked (`terminal.park`: its pane goes, it keeps running) and kept again
+(`terminal.keep {place: "tab"}`: it gets a new tab in the shown space). A
+probe on this machine showed that park, `space.select` and keep move a live
+terminal into a new tab of the selected space, and that parking the last
+tab of a space closes that space. The tree uses this to move the tab of a
+newly launched agent into the space of its repo. The pure part is
+`potb/repo/gather.js`; the tree (`tree.js`, `gatherStep`) runs it, in the
+live copy only. It works the same on every machine: a move never leaves
+the machine of the agent. A probe on a simulated remote machine (a
+container added with `hc machine add --via 'docker exec -i <name> sh -c'`)
+showed park and keep behave there as they do here, and a fake agent there
+(a program that writes the OSC 7501 report `app=claude-code:state=idle`)
+launched in a space of another repo was moved into a new repo space on
+that machine, and a second one joined it.
+
+- The trigger. The tree compares the current state with a snapshot of the
+  agents it has seen, taken at the last quiet moment: this machine's layout
+  ready, every local place resolved, no resolve running and no move in
+  flight. An agent whose folder is not resolved yet (a slow or
+  disconnected machine) is left out of the snapshot and looked at again
+  later, so it never holds back the moves of other agents. The first snapshot after a mount only records, so a reload moves
+  nothing. It waits until the agents, panes and terminals have all arrived
+  once: taken before the agent list loaded, it recorded no agent, and every
+  agent already running then looked new and had its tab moved (a long
+  running session moved out of its space after a reload is how this
+  showed). A new agent (an address absent from the snapshot) is the only
+  trigger. Its repo is the repo of its pane's folder at that moment. Its
+  tab stays where it is when it is outside any repo, when its own space
+  owns that repo (`owns`, so an agent launched in the repo of its space or
+  in a worktree of it stays), or when the tab has more than one pane.
+  Otherwise the tab moves to the space of the same machine that owns the
+  repo (`ownerOf`). When none owns it, the tree first runs `space.new
+  {name: repo name, folder: main checkout, machine, focus: false}` (no
+  `machine` on this one) and waits for a new space of that name on that
+  machine. Typing `claude`
+  in a `home` shell inside a repo, or in a shell of the config space that
+  went into another repo, are the usual cases.
+- Nothing else moves. A shell's `cd` never moves anything, an agent that
+  changes folder after its launch stays, a repo that gains a space pulls no
+  other tab into it, and other tabs in the same repo stay where they are.
+- Only single-pane tabs move: tabs with several panes or with a mod pane
+  stay where they are, since park and keep would lose their layout.
+- The move, one at a time (`move` in the tree model):
+  1. Snapshot the focus, journal the terminals in `localStorage`
+     (`tree.moves`) and run `terminal.park` for each. When parking would
+     empty `home`, `tab.new {space: home, focus: false}` runs first, so
+     `home` never closes.
+  2. Once no pane holds them, `space.select` the target and
+     `terminal.keep {terminal, place: "tab"}` each one. keep goes to the
+     shown space, which is why only one move is in flight.
+  3. Once each lands in the target, rename the tabs that had a name
+     (`tab.rename`), close the first shell of a space the move created
+     when it is idle and holds no agent (`tab.close`), and restore the
+     focus: follow the terminal when it was focused, else go back to the
+     space and pane that were focused. Pins and session titles follow the
+     terminal address, so they need nothing.
+- Failures. Each phase waits 3 s (`GpuiCommand.after`, `MoveExpired`). A
+  seed space that never shows, or a park that never shows, ends the move
+  with nothing moved. A keep that does not land in the target is parked and
+  kept again once; after that, or when the target is gone, the terminals
+  still without a pane are kept in their own space, or in `home` (on
+  another machine, in the first space of that machine). At start
+  and on every 15 s poll, each journaled terminal that is still running
+  without a pane is kept again (in its target, its first space, or `home`
+  or the first space of its machine),
+  and the journal is emptied. A move that ends on a timeout skips the
+  recovery a poll asked for during the move: the fallback's own keeps are
+  still in flight, and recovering now would keep the same terminals twice.
+  The next poll retries them. A move adds and clears only its own
+  terminals in the journal, so an entry an earlier fallback left stays
+  there until a recovery runs, even when a new move starts first.
+- Limits. `plan` and the header `+` do not read the move in flight. They
+  read the spaces, though, and the repo space exists as soon as herdr has
+  run the move's `space.new`, seed shell included, so an agent launched
+  from the menu after that joins it. Only the few milliseconds between the
+  tree deciding a move and herdr running its `space.new` could still yield
+  a second space. `gather-race.test.mjs` starts a second agent while the
+  first one moves and checks that both land in one space, and
+  `entry.test.mjs` checks that `plan` joins a space a move has just made. herdr has no `terminal.keep {space}` or `tab.move
+  {space}`, which forces the `space.select` flash during a move.
+
+### New tabs (entry points)
+
+Every way to open a tab goes through `plan` in `potb/new-menu/entry.js`,
+which turns a wish (a machine, a folder, a space, a tab, an agent's name and
+argv) into the `tab.new` or `space.new` that `route` picks:
+
+- `ctrl-shift-t` on Linux and `cmd-t` on macOS are bound to
+  `potb.new-tab` in the `layout:potb` section of `keys.json` and
+  `keys.darwin.json`, and to plain `tab.new` in `global`. A
+  `<mod>.<command>` reaches only shown copies of the mod, so in a shipped
+  layout (Herdr, Herdr 98, Terminals), which has no `potb` block, the key
+  would do nothing; there it opens a plain tab. Change both files together.
+- `potb.new-tab` arrives through `nextCommand()`: `sheet-tabs/commands.js`
+  turns it into a stream (`newTabStream`), and the `sheet-tabs` view, as a
+  Subscription, sends itself `NewTab`. It plans from the focused pane's
+  folder, or the first terminal of the focused space when that pane has no
+  folder (a mod pane). While one plan runs, another press is ignored:
+  both would read the spaces before the first `space.new` lands and open
+  two spaces for one repo.
+- The `new-menu` view (`+` in the tab bar and on a machine section) plans
+  with the chosen machine, agent and, when opened for one, folder or space.
+- "New tab" in a tab's right-click menu plans from that tab's folder, so a
+  tab of another repo that sits in the space opens in its own repo's space.
+  "New space" in the default menu stays a bare `space.new`: it has no
+  folder to route.
+
+`plan` reads spaces, panes and focus, then resolves the target folder, the
+first terminal of every non-home space on the target's machine and the
+folder of every agent in those spaces (for `owns`), four at a time. Spaces
+of other machines cannot own the target, so they are not resolved and a
+slow remote never delays a local tab. It resolves fresh each time and does
+not use the tree's cache. When the target itself fails to resolve, it opens
+a plain tab (`fallbackSteps`). When an agent's target resolves to a repo
+with no owner while a space that might own it failed to resolve, it also
+opens a plain tab, in the target folder, rather than a new space: a second
+space for the repo is not wanted. A shell never creates a repo space, so
+this check applies only when the wish has an `argv`. A failed space might own
+the repo when it is named after the repo, as `route` names repo spaces, or
+when its folder is inside the repo's main checkout or the target's worktree.
+Any other failed space, such as one left on a deleted folder, is ignored, so
+it cannot turn off repo routing while it stays open. The plain tab of the
+tab bar and the tab menu keeps the space the menu was opened on.
+In the tab bar and the tab menu, a plan that fails as a whole opens a
+plain tab as well, so the in-flight guard is always released.
+
+The tree replaced the Spaces and Agents blocks. Its block has new props
+(`part: "tree"`), so its `localStorage` (folds, pins, status times) started
+fresh once. `sheet-side/space-list.js` now only re-exports `initial` and
+`paint` from `tree.js` for `space-colors.test.mjs`.
 
 ### Settings, keys, layouts and themes (herdr-app)
 
@@ -215,7 +501,12 @@ new tab `cmd-t`). Linking the charon file there would replace those with
 `ctrl-shift-*` keys, so kerberos gets `keys.darwin.json`: the macOS default
 with the same actions removed (`space.*`, `layout.toggle:sidebar`,
 `mod.open:picker`). A change to one platform's keys does not follow to the
-other: edit both files when it should.
+other: edit both files when it should. Both files also add a
+`layout:potb` section that binds the new tab key (`ctrl-shift-t`, `cmd-t`)
+to `potb.new-tab` while the `potb` layout shows, and keep `tab.new` on it in
+`global` for the other layouts (see "New tabs" above).
+`dispatch.test.mjs` checks that every `potb.*` binding sits in such a
+layout section and has a plain command under `global`.
 
 **Shipped layouts and themes are not declared.** `layouts/main.json`,
 `terminals.json`, `win98.json`, `win98.svg` and `themes/atom-one-dark.json`,
@@ -352,7 +643,7 @@ at mount:
 
 1. A string `props.view` names the view. Every layout block and every
    `openOverlay` call that targets `potb` passes one, next to its other props
-   (`{ view: "sheet-side", part: "spaces" }`,
+   (`{ view: "sheet-side", part: "tree" }`,
    `{ view: "new-menu", machine }`). `sheet-side` then picks its own
    component from `part` and `menu`, as before.
 2. Without a string `view`, props that have a `level` key are the toast:
@@ -368,8 +659,7 @@ at mount:
 The `focus` and `scroll` options of `viewBy` are the union of the handles of
 every view, so handle names are unique across views: focus `sidebar-menu`
 (sheet-side popup), `terminal-menu` (menu) and `new-menu` (new-menu), scroll
-`menu` (sheet-side popup), `spaces` (sheet-side spaces) and `tabs`
-(sheet-tabs). Asset paths name the view folder:
+`tree` (sheet-side tree) and `tabs` (sheet-tabs). Asset paths name the view folder:
 `h.svg.src("mods/potb/sheet-tabs/foot-left.svg")`, and the layout preview is
 `mods/potb/sheet-tabs/preview.svg`.
 
@@ -514,6 +804,12 @@ subscriptions: () => [
   `whenVisible: true`, and never ticks in a check.
   `HerdrState.folder(name, path, toMsg)` delivers the paths that change in a
   folder.
+- The list that `subscriptions` returns is read again after every model
+  change and diffed by name. It may hold `false`, `null` or `undefined`, so
+  `model.live && Subscription.make(name, stream)` gates a subscription on the
+  model: a name that appears is started, a name that disappears is stopped,
+  and a name that stays keeps running across model changes without a restart.
+  `effect-gpui/test/subscription.test.mjs` covers this.
 
 #### Commands and side effects
 
@@ -574,7 +870,7 @@ read them in `init` and `view`.
 `potb/main.js` picks a view this way (see "One mod for every view"), and the
 `sheet-side` view adds a second level: `sheetSide` in `sheet-side/view.js`
 returns `PopupMenu` when `props.menu` is set and otherwise `Top`, `Foot`,
-`AgentList` or `SpaceList` from `props.part`. The `focus` and `scroll`
+`Tree` from `props.part`. The `focus` and `scroll`
 options are the union of what every picked component needs, and the type
 checker rejects a `pick` whose components use a handle missing from them.
 
@@ -689,8 +985,20 @@ fails with a read-only error.
 herdr's runtime also lacks some globals. `src/polyfills.ts` defines
 `TextEncoder` and `TextDecoder`, and `AbortController` with `AbortSignal` when
 `AbortController` is missing. `src/timers.ts` replaces `setTimeout`, `setInterval` and
-their clear functions with a shim on gpui-kit's timers, which a view context
-registers while it is mounted.
+their clear functions with a shim on gpui-kit's timers. A mounted view context
+lends its `timer` to the shim, but every timer is started with
+`{ owner: null }`, so it is not tied to that view: releasing the view (a
+popup or overlay that closes, a layout block that is dropped) does not
+cancel it. A timer ends only through its clear function, which is what an
+Effect fiber calls when it is interrupted, for instance when its
+Subscription leaves the list or the component closes. Without this, a
+Subscription that a since-released view happened to start (its
+`Stream.tick` or `HerdrState.every`) would stop ticking in every other view
+that shares the runtime. When the lending context itself is gone, the next
+timer moves to another live context. The shim keeps its state in a global
+registry under `Symbol.for("effect-gpui/timers/v3")`; the version was
+bumped with this change so a mod still running the previous bundle does
+not share a registry with a different shape.
 
 ### Delivery
 
@@ -767,19 +1075,95 @@ nix run .#nixosConfigurations.charon.pkgs.effect-gpui.testMod -- modules/dev/her
 `gpui-base`) and `effect-gpui-test`, which is the library's
 `test/support.mjs` (`fakeContext`, `mountView`, `settle`, `textOf`). Tests
 run under `build/lockdown.mjs`, so prototypes are frozen as in herdr-app.
-`HERDR_LAYOUTS` points at `modules/dev/herdr/app/layouts`.
+`HERDR_LAYOUTS` points at `modules/dev/herdr/app/layouts`, `HERDR_KEYS` and
+`HERDR_KEYS_DARWIN` at `app/keys.json` and `app/keys.darwin.json`. The
+`herdr` stub's `nextCommand()` waits for a command that a test queues with
+`sendCommand(name)`, as herdr-app does for a `<mod>.<command>` key.
 
 The `potb` tests:
 
 - `dispatch.test.mjs` checks that `pick` in `main.js` maps every view name,
   the root `toast` props and the root `terminal_menu` props to their view,
   and that every `potb` block in the layouts and every `openOverlay` of
-  `potb` in the sources resolves to a real view, not `Unknown`.
+  `potb` in the sources resolves to a real view, not `Unknown`. It also
+  reads both key files (`HERDR_KEYS`, `HERDR_KEYS_DARWIN`) and checks that
+  each `potb.*` binding is in a `layout:<name>` section whose layout shows
+  the `potb` tab bar, with a plain command on the same key in `global`.
+- `entry.test.mjs` covers `plan` and its entry points: the new-menu rows,
+  `potb.new-tab` (fed through the stub's `sendCommand`), the tab menu's "New
+  tab" routing the tab's own folder, a focused pane with no folder, a remote
+  space never resolved for a local tab, a failed resolve of a space that
+  might own the repo and of one that cannot, the tab menu's fallback keeping
+  its space,
+  and a second key press while the first plan is still waiting on `git`.
 - `views.test.mjs` mounts every layout block and every overlay against the
-  stub host and fails when a view renders a failure.
+  stub host and fails when a view renders a failure. It also checks that the
+  sidebar has the `tree` block and no `spaces` or `agents` block.
+- `repo.test.mjs` covers `repo/repo.js`: remote names, resolving a folder
+  with a fake `git`, `owns` (a name given after the repo or an agent in it,
+  never a shell that went into it), routing a folder to `tab.new` or
+  `space.new` (a repo space only for an agent, a shell in `home` or in a
+  remote space that owns no repo), and that a repo in a folder called
+  `home` is not named `home`.
+- `gather.test.mjs` covers `repo/gather.js`: which changes trigger a move
+  (only a new agent, and then only its own tab: one in a `home` shell, one
+  in a shell of a repo space that went into another repo, with and without a
+  space for that repo, also when that shell is the space's only one and
+  without making the repo space own the other repo; never an agent in the
+  repo of its own space or a worktree of it, never an agent that changes
+  folder later, never a `cd`, never a repo that gains a space; on a remote
+  machine the repo space is made and found on that machine, a local space
+  of the same name is never the target, and an agent on a machine still
+  resolving does not hold back a local move), and each step of a move with its failures: the park, the
+  keep, the rename, the seed shell, the focus, `home` kept open, the
+  timeouts, the single retry, the fallback and the journal recovery.
+- `gather-race.test.mjs` mounts the `tree` block against a stub host that
+  applies the move commands, and launches a second agent in the same repo
+  while the first one moves: both end in one repo space.
+- `tree-gather.test.mjs` mounts the `tree` block against the stub host and
+  drives one move through state changes: a journaled terminal kept again at
+  start, `claude` typed in a `home` shell creating the repo space, the park,
+  the keep, the seed shell closing and the view following the agent, then a
+  later `cd` moving nothing. A second mount holds the 3 s and 15 s timers
+  and fires them by hand: a park that never shows ends the move, a keep that
+  never lands is tried again and then falls back, the fallback keeps each
+  terminal once, and the next poll keeps a journaled terminal that still has
+  no pane. A new move keeps the journal entries of an earlier fallback, and
+  clears only its own once it lands. It also checks that a copy that is not
+  live, a move already in flight or a layout that is not ready starts no
+  move. A third mount plays the owner's rules: a shell of a repo space shows
+  under its header, still does after a `cd` into another repo (which gets no
+  header and moves nothing), and an agent launched there creates that repo's
+  space, is parked, kept, followed and then shown under the new header,
+  where it stays after a later `cd`.
+- `tree.test.mjs` builds the tree from a fixture shaped like a live window
+  (a space holding tabs of two repos, a second space in a worktree of the
+  first repo, a space per other repo, a non-repo space) and checks that each
+  row sits under its space: a shell that went into another repo stays under
+  its space's header and that repo gets none, a worktree row of the space's
+  own repo gets its sub-header, an agent that changes folder stays with its
+  space, a space named after its repo keeps its header when its only
+  terminal leaves, so does a space opened in a repo and named by hand when
+  its first shell leaves, a `home` shell in a repo stays with the home rows,
+  and remote machines follow the same rule. It also checks the header of a
+  non-repo space, the merge of two spaces under one header, the hidden
+  pending row (its own folder or its space's folder not resolved yet), that
+  each space folder is resolved, the pinned group, the machine sections, the
+  lines of spaces that own no header (empty ones included), the folder of a
+  header's `+`, that `+` routes to the owner space when every terminal of
+  the repo is in a worktree or a subfolder, that the home rows have no `+`,
+  and when `home` is due. It then mounts the `tree` block with a fake `git`,
+  and checks the rendered order, the ahead count, that each folder is
+  resolved once, that a repo reached only by a `cd` has no header, that
+  headers have a space menu, that each header-less space line has its menu
+  and drag, that the fold button and a press and release on an owned header
+  fold it and select nothing while a drag to another header moves the space
+  and folds nothing, that `+` routes a tab into the owner space, and that a
+  row click selects its space and focuses its pane, and that a space removed
+  after the mount loses its rows while one added shows them.
 - `helpers.test.mjs` covers pure helpers: `sheet-tabs/layout.js`,
   `sheet-tabs/sidebar.js` and the space colors of `sheet-side/common.js`.
-- `space-colors.test.mjs` checks that the space list never assigns colors
+- `space-colors.test.mjs` checks that the tree never assigns space colors
   before it has read `space.colors`. Its first `SpacesChanged` can be
   handled before `ColorsChanged`, so the model carries `colorsLoaded` and
   `paint` waits for it; otherwise a mount would overwrite the colors picked

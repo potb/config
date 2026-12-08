@@ -253,7 +253,7 @@
           },
           "children": [
             {
-              "id": "spaces",
+              "id": "tree",
               "type": "block",
               "size": {
                 "weight": 1
@@ -263,22 +263,7 @@
                 "mod": "potb",
                 "props": {
                   "view": "sheet-side",
-                  "part": "spaces"
-                }
-              }
-            },
-            {
-              "id": "agents",
-              "type": "block",
-              "size": {
-                "weight": 1
-              },
-              "min": 90,
-              "content": {
-                "mod": "potb",
-                "props": {
-                  "view": "sheet-side",
-                  "part": "agents"
+                  "part": "tree"
                 }
               }
             },

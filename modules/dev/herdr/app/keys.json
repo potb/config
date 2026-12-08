@@ -45,6 +45,9 @@
     "ctrl-shift-l": "layout.switch",
     "f2": "tab.rename"
   },
+  "layout:potb": {
+    "ctrl-shift-t": "potb.new-tab"
+  },
   "terminal": {
     "ctrl-backspace": "send:\u0017",
     "ctrl-left": "send:\u001bb",

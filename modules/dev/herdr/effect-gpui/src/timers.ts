@@ -32,7 +32,9 @@ interface Registry {
   }
 }
 
-const registryKey = Symbol.for("effect-gpui/timers/v2")
+const registryKey = Symbol.for("effect-gpui/timers/v3")
+
+const ownerless = { owner: null }
 
 const globals = globalThis as unknown as Record<PropertyKey, unknown>
 
@@ -126,7 +128,7 @@ const install = (): Registry => {
     const delay = Math.max(0, Number(ms) || 0)
     return schedule(
       registry,
-      (timer, run) => timer.after(delay, run),
+      (timer, run) => timer.after(delay, run, ownerless),
       (id) => {
         registry.tasks.delete(id)
         f(...args)
@@ -139,7 +141,7 @@ const install = (): Registry => {
     const period = Math.max(1, Number(ms) || 0)
     return schedule(
       registry,
-      (timer, run) => timer.every(period, run),
+      (timer, run) => timer.every(period, run, ownerless),
       () => f(...args),
       fallback.setInterval === undefined ? undefined : (run) => fallback.setInterval!(run, period),
       fallback.clearInterval

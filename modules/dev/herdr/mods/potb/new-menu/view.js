@@ -10,6 +10,8 @@ import {
   Schema,
   UiSchema
 } from "../lib/effect-gpui.js"
+import { toCommands } from "../repo/repo.js"
+import { plan, Step, Wish } from "./entry.js"
 
 const KNOWN = "new-menu.agents"
 const MACHINES = "new-menu.machines"
@@ -32,7 +34,9 @@ const Known = Schema.Record(Schema.String, Schema.Array(Agent))
 const Names = Schema.Array(Schema.String)
 const Props = Schema.Struct({
   machine: Schema.optional(Schema.NullOr(Schema.String)),
-  overlay: Schema.optional(Schema.String)
+  overlay: Schema.optional(Schema.String),
+  folder: Schema.optional(Schema.String),
+  space: Schema.optional(Schema.String)
 })
 const Space = Schema.Struct({ id: Schema.String, active: Schema.Boolean, machine: Schema.NullOr(Schema.String) })
 const Binding = Schema.Struct({ section: Schema.String, keys: Schema.String, action: Schema.String })
@@ -57,7 +61,8 @@ const Message = UiSchema.TaggedEnum({
   KeysChanged: { keys: Schema.Array(Binding) },
   WindowChanged: { window: Win },
   Picked: { machine: Schema.NullOr(Schema.String) },
-  Launch: { name: Schema.optional(Schema.String), argv: Schema.optional(Schema.Array(Schema.String)) }
+  Launch: { name: Schema.optional(Schema.String), argv: Schema.optional(Schema.Array(Schema.String)) },
+  Routed: { steps: Schema.Array(Step) }
 })
 
 const Model = Schema.Struct({
@@ -68,7 +73,8 @@ const Model = Schema.Struct({
   props: Props,
   spaces: Schema.Array(Space),
   keys: Schema.Array(Binding),
-  window: Win
+  window: Win,
+  launching: Schema.Boolean
 })
 
 const plainSpaces = Effect.map(Herdr.spaces, (spaces) =>
@@ -120,6 +126,9 @@ const LoadAgents = Command.make("LoadAgents", { args: { machine: Schema.NullOr(S
     return Message.LoadedAgents({ machine, agents: found })
   }).pipe(Effect.match({ onSuccess: (message) => message, onFailure: () => Message.FailedAgents({ machine }) })))
 
+const Enter = Command.make("Enter", { args: { wish: Wish } }, ({ wish }) =>
+  plan(wish).pipe(Effect.map((steps) => Message.Routed({ steps }))))
+
 const NewMenu = Gpui.component({ name: "NewMenu", props: Props, model: Model, message: Message }).make({
   init: ($) => {
     const boot = startup()
@@ -133,7 +142,8 @@ const NewMenu = Gpui.component({ name: "NewMenu", props: Props, model: Model, me
       props: $.props,
       spaces: boot.spaces,
       keys: boot.keys,
-      window: boot.window
+      window: boot.window,
+      launching: false
     }).run(GpuiCommand.focus(FOCUS), LoadMachines.make({}), LoadAgents.make({ machine }))
   },
   update: {
@@ -148,17 +158,25 @@ const NewMenu = Gpui.component({ name: "NewMenu", props: Props, model: Model, me
       machine === $.model.machine
         ? $.model
         : $.evolve({ machine, agents: cachedAgents(machine ?? ""), failed: false }).run(LoadAgents.make({ machine })),
-    Launch: ($, { argv, name }) => {
+    Launch: ($, { argv, name }) =>
+      $.model.launching
+        ? $.model
+        : $.evolve({ launching: true }).run(
+          Enter.make({
+            wish: {
+              machine: $.model.machine,
+              ...($.model.props.folder === undefined ? {} : { folder: $.model.props.folder }),
+              ...($.model.props.space === undefined ? {} : { space: $.model.props.space }),
+              ...(name === undefined ? {} : { name }),
+              ...(argv === undefined ? {} : { argv }),
+              fallback: "menu"
+            }
+          })
+        ),
+    Routed: ($, { steps }) => {
       const overlay = $.model.props.overlay
-      const target = $.model.machine
-      const active = $.model.spaces.find((s) => s.active)
-      const space = (active?.machine ?? null) === target
-        ? active
-        : $.model.spaces.find((s) => (s.machine ?? null) === target)
-      const launch = space
-        ? GpuiCommand.run("tab.new", { space: space.id, name, argv })
-        : GpuiCommand.run("space.new", { machine: target ?? "", tab: name, argv })
-      return overlay === undefined ? $.run(launch) : $.run(GpuiCommand.closeOverlay(overlay), launch)
+      const commands = toCommands(steps)
+      return overlay === undefined ? $.run(...commands) : $.run(GpuiCommand.closeOverlay(overlay), ...commands)
     }
   },
   subscriptions: () => [
@@ -251,7 +269,7 @@ const NewMenu = Gpui.component({ name: "NewMenu", props: Props, model: Model, me
         row("terminal").children(
           h.svg.src("icons/shell.svg").size(14),
           h.div.flex_1().children("Terminal"),
-          h.div.text_size(11).text_color(dim).children(shortcut("tab.new"))
+          h.div.text_size(11).text_color(dim).children(shortcut("potb.new-tab"))
         ),
         h.div.px(9).pt(8).pb(4).text_size(11).text_color(dim)
           .children(model.machine ? `Start an agent on ${model.machine}` : "Start an agent"),

@@ -59,6 +59,23 @@ export const markLetter = (name = "") => emojiOf(name) ?? [...name][0]?.toUpperC
 
 export const clean = (text = "") => text.replace(CLEAN, "").trim()
 
+const PATH = /^[~/]|^[A-Za-z]:\\/
+
+export const paneTitle = ({ title = "", terminal = "", program = "", key = "", session = "" }) => {
+  const live = clean(title)
+  const path = PATH.test(title.replace(/^[^\p{L}\p{N}~/]+/u, ""))
+  const telling = live !== "" && live !== terminal && live !== program && !path && !live.includes("@") && live.toLowerCase() !== key
+  return telling ? live : session
+}
+
+export const tabLabel = ({ name = "", named = false, title = "", terminal = "", program = "", key = "", session = "" }) => {
+  const unnamed = !named || /^tb\d+$/.test(name) || name === program
+  if (!unnamed) return name
+  return paneTitle({ title, terminal, program, key, session }) || program || "Terminal"
+}
+
+export const TAB_TITLES_KEY = "potb.tab-titles"
+
 export const baseName = (path = "") => path.replace(/\/+$/, "").split("/").pop() ?? ""
 
 export const repoName = (common = "") => {
@@ -278,6 +295,7 @@ export const AgentsChanged = {
   )
 }
 export const HelpersFolded = { key: "helpers.folded", schema: Schema.Record(Schema.String, Schema.Boolean) }
+export const TreeFolded = { key: "tree.folded", schema: Schema.Array(Schema.String) }
 export const AgentsPendingPins = { key: "agents.pendingPins", schema: Schema.Array(Schema.String) }
 export const SidebarWidth = Schema.Number
 
@@ -317,6 +335,7 @@ export const NARROW_WIDTH = 160
 export const DEFAULT_SIDEBAR_WIDTH = 268
 export const SIDEBAR = { id: "sidebar" }
 export const MARGIN = { id: "sheet-left-margin" }
+export const TOP = { id: "sidebar-top" }
 
 export const expanded = (width = unset) => typeof width === "number" && width >= NARROW_WIDTH
 
@@ -353,6 +372,13 @@ export const findNode = (root = unset, id = "") => {
   }
   return null
 }
+
+export const topOf = (root = unset) => {
+  const node = findNode(root, TOP.id)
+  return node ? (node.hidden ? "hidden" : "shown") : "absent"
+}
+
+export const topWanted = (mac = false, fullscreen = false, lights = false) => mac && lights && !fullscreen
 
 export const sidebarOf = (root = unset) => {
   const node = findNode(root, SIDEBAR.id)
@@ -412,22 +438,18 @@ export const stepCommands = (steps = NO_STEPS) =>
     })
   )
 
-export const PartName = Schema.Literals(["top", "spaces", "agents", "foot"])
+export const PartName = Schema.Literals(["top", "tree", "foot"])
 
 export const PartProps = Schema.Union([
   Schema.Struct({ part: PartName }),
-  Schema.Struct({ menu: Schema.Literal("space"), space: Schema.String, overlay: Schema.optional(Schema.String) }),
-  Schema.Struct({ menu: Schema.Literal("machines"), overlay: Schema.optional(Schema.String) })
+  Schema.Struct({ menu: Schema.Literal("space"), space: Schema.String, overlay: Schema.optional(Schema.String) })
 ])
 
-const DEFAULT_PART = Schema.decodeUnknownSync(PartProps)({ part: "spaces" })
+const DEFAULT_PART = Schema.decodeUnknownSync(PartProps)({ part: "tree" })
 
 export const partOf = (props = unset) => Option.getOrElse(Schema.decodeUnknownOption(PartProps)(props), () => DEFAULT_PART)
 
 export const MOD_NAME = "potb"
-
-export const openMachinesMenu = () =>
-  GpuiCommand.openOverlay({ mod: MOD_NAME, kind: "popup", width: 220, height: 320, props: { view: "sheet-side", menu: "machines" } })
 
 export const openSpaceMenu = (space = "") =>
   GpuiCommand.openOverlay({ mod: MOD_NAME, kind: "popup", width: 216, height: 260, props: { view: "sheet-side", menu: "space", space } })
@@ -455,43 +477,6 @@ export const button = Gpui.helper(Chrome, (h) => (id = "", glyph = "", label = "
     .on("mouse_down_left", () => undefined, { preventDefault: "always" })
     .on("click", Chrome.Pressed({ id }))
     .children(icon(glyph, 15)))
-
-export const heading = Gpui.helper(Chrome, (h) => (title = "", action = "", glyph = "", label = "") =>
-  h.row
-    .h(30)
-    .flex_none()
-    .px(8)
-    .items_center()
-    .justify_between()
-    .text_size(11.5)
-    .font_medium()
-    .text_color(dim)
-    .children(title, action ? button(action, glyph, label) : null))
-
-export const SEARCH_ID = "sheet-search"
-export const SEARCH_HINT_WIDTH = 210
-
-export const searchRow = Gpui.helper(Chrome, (h) => (hint = "", width = 0) =>
-  h.row
-    .id(SEARCH_ID)
-    .h(28)
-    .flex_1()
-    .min_w(0)
-    .items_center()
-    .px(9)
-    .gap(8)
-    .rounded(7)
-    .bg(Gpui.themed((t) => t.hover))
-    .text_color(dim)
-    .hover(Gpui.themed((t) => (s) => s.bg(t.selected).text_color(t.foreground)))
-    .cursor_pointer()
-    .on("mouse_down_left", () => undefined, { preventDefault: "always" })
-    .on("click", Chrome.Pressed({ id: SEARCH_ID }))
-    .children(
-      h.image.src("frame/welcome/herdr.png").size(16).rounded(4).flex_none(),
-      h.div.flex_1().min_w(0).truncate().text_size(12.5).children("Search or run"),
-      hint && width >= SEARCH_HINT_WIDTH ? h.div.flex_none().text_size(11).children(hint) : null
-    ))
 
 export const letterMark = Gpui.helper((h) => (name = "", color = "", size = 18, text = 10.5) =>
   h.row

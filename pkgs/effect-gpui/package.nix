@@ -15,6 +15,8 @@
   root = ../../modules/dev/herdr/effect-gpui;
   modsRoot = ../../modules/dev/herdr/mods;
   layouts = ../../modules/dev/herdr/app/layouts;
+  keys = ../../modules/dev/herdr/app/keys.json;
+  keysDarwin = ../../modules/dev/herdr/app/keys.darwin.json;
 
   effectPackage = lib.importJSON "${effect}/packages/effect/package.json";
   version = "${effectPackage.version}-${effect.shortRev}";
@@ -179,6 +181,8 @@
     runtimeInputs = [nodejs];
     text = ''
       export HERDR_LAYOUTS=${layouts}
+      export HERDR_KEYS=${keys}
+      export HERDR_KEYS_DARWIN=${keysDarwin}
       exec ${bash}/bin/bash ${modTool} test ${package} "$@"
     '';
   };

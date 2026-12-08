@@ -18,8 +18,12 @@ for (const name of readdirSync(layoutsDir).filter((file) => file.endsWith(".json
   walk(JSON.parse(readFileSync(join(layoutsDir, name), "utf8")))
 }
 
+const sideParts = blocks.filter((props) => props.view === "sheet-side").map((props) => props.part)
+assert.ok(sideParts.includes("tree"), "the sidebar has the tree block")
+assert.ok(!sideParts.includes("spaces") && !sideParts.includes("agents"), "the spaces and agents blocks are gone")
+
 state.spaces = [
-  { id: "s1", name: "one", machine: null, active: true, status: null, folder: "/tmp/one", tabs: [{ id: "t1", name: "main", active: true }] }
+  { id: "s1", name: "one", named: true, machine: null, active: true, status: null, folder: "/tmp/one", tabs: [{ id: "t1", name: "main", named: true, active: true }] }
 ]
 state.panes = [{ pane: "p1", tab: "t1", terminal: "term1", cwd: "/tmp/one", focused: true, zoomed: false, program: null }]
 state.terminals = [{ id: "term1", selection: null }]
@@ -32,7 +36,6 @@ const overlays = [
   { view: "menu", tab: "tab", target: { id: "t1", space: "s1" } },
   { view: "new-menu" },
   { view: "peek" },
-  { view: "sheet-side", menu: "machines" },
   { view: "sheet-side", menu: "space", space: "s1" }
 ]
 
@@ -48,7 +51,7 @@ for (const props of [...blocks, ...overlays]) {
   assert.doesNotMatch(text, failed, `${what} renders without a failure`)
   mounted.view.close(mounted.cx)
 }
-assert.ok(blocks.length >= 8, `every layout block was mounted, got ${blocks.length}`)
+assert.ok(blocks.length >= 7, `every layout block was mounted, got ${blocks.length}`)
 
 const unknown = await mountView(Potb, { view: "bogus" })
 await settle(unknown.view, unknown.cx)

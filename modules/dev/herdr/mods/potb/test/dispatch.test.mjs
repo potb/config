@@ -94,3 +94,32 @@ for (const [, view, menu] of opened) {
   const props = menu === undefined ? { view } : { view, menu }
   assert.notEqual(pick(props), Unknown, `overlay ${JSON.stringify(props)}`)
 }
+
+const keyFiles = [process.env.HERDR_KEYS, process.env.HERDR_KEYS_DARWIN]
+assert.ok(keyFiles.every(Boolean), "set HERDR_KEYS and HERDR_KEYS_DARWIN to the herdr-app key files")
+const showsTabs = (name) => {
+  const found = []
+  const seek = (node) => {
+    if (Array.isArray(node)) return node.forEach(seek)
+    if (node === null || typeof node !== "object") return
+    if (node.mod === "potb" && node.props?.view === "sheet-tabs") found.push(node)
+    Object.values(node).forEach(seek)
+  }
+  seek(JSON.parse(readFileSync(join(layoutsDir, `${name}.json`), "utf8")))
+  return found.length > 0
+}
+for (const file of keyFiles) {
+  const keys = JSON.parse(readFileSync(file ?? "", "utf8"))
+  const own = Object.entries(keys).flatMap(([section, bindings]) =>
+    Object.entries(bindings).filter(([, action]) => typeof action === "string" && action.startsWith("potb.")).map(([key]) => ({ section, key }))
+  )
+  assert.ok(own.length > 0, `${file} binds a potb command`)
+  for (const { key, section } of own) {
+    const layout = /^layout:(.+)$/.exec(section)?.[1]
+    assert.ok(layout && showsTabs(layout), `${file}: ${key} reaches potb only in a layout that shows the potb tab bar, not in ${section}`)
+    assert.ok(
+      typeof keys.global?.[key] === "string" && !keys.global[key].startsWith("potb."),
+      `${file}: ${key} keeps a plain command in other layouts`
+    )
+  }
+}

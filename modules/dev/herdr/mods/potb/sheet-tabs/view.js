@@ -10,8 +10,14 @@ import {
   Option,
   Schema,
   Storage,
+  Stream,
+  Subscription,
   UiSchema
 } from "../lib/effect-gpui.js"
+import { fallbackSteps, plan, Step, Wish } from "../new-menu/entry.js"
+import { TAB_TITLES_KEY, tabLabel } from "../sheet-side/common.js"
+import { toCommands } from "../repo/repo.js"
+import { hostCommands, newTabStream } from "./commands.js"
 import { breakpoints, inkOn, lightsPadding, mix, TAB_HEIGHT } from "./layout.js"
 import {
   findNode,
@@ -113,7 +119,9 @@ const Message = UiSchema.TaggedEnum({
   Swiped: { dy: Schema.Number, started: Schema.Boolean, now: Schema.Number },
   Lined: { prev: Schema.Boolean },
   RowResized: { width: Schema.Number },
-  ScrollResized: {}
+  ScrollResized: {},
+  NewTab: {},
+  Routed: { steps: Schema.Array(Step) }
 })
 
 const Model = Schema.Struct({
@@ -136,7 +144,8 @@ const Model = Schema.Struct({
   marginSent: Schema.NullOr(Schema.Boolean),
   space: Schema.NullOr(Schema.String),
   selected: Schema.NullOr(Schema.String),
-  selectedIndex: Schema.Number
+  selectedIndex: Schema.Number,
+  entering: Schema.Boolean
 })
 
 const initial = Model.make({
@@ -159,25 +168,16 @@ const initial = Model.make({
   marginSent: null,
   space: null,
   selected: null,
-  selectedIndex: -2
+  selectedIndex: -2,
+  entering: false
 })
 
-const DEFAULT_PANELS = ["files", "changes"]
+const DEFAULT_PANELS = ["files"]
 
 const opaque = Schema.decodeUnknownSync(Schema.Unknown)(null)
 
 const toColor = (value = opaque) => Option.getOrNull(Schema.decodeUnknownOption(Hex)(value))
 
-const clean = (s = "") => s.replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim()
-
-const label = ({ name = "", named = false, title = "", terminal = "", program = "", key = "", session = "" }) => {
-  const live = clean(title)
-  const path = /^[~/]|^[A-Za-z]:\\/.test(title.replace(/^[^\p{L}\p{N}~/]+/u, ""))
-  const telling = live !== "" && live !== terminal && live !== program && !path && !live.includes("@") && live.toLowerCase() !== key
-  const unnamed = !named || /^tb\d+$/.test(name) || name === program
-  if (!unnamed) return name
-  return telling ? live : session || program || "Terminal"
-}
 
 const block = (node = opaque) => node === null ? null : { hidden: nodeHidden(node), px: nodePx(node) }
 
@@ -392,7 +392,16 @@ const restore = (m = initial) => {
   return { widths: { ...widths, own: toggled.own }, commands: toggled.commands }
 }
 
-const enabledOf = (value = opaque) => Array.isArray(value) ? value.filter((v) => typeof v === "string") : DEFAULT_PANELS
+const enabledOf = (value = opaque) =>
+  Array.isArray(value) ? value.filter((v) => typeof v === "string" && v !== "changes") : DEFAULT_PANELS
+
+const Enter = Command.make("Enter", { args: { wish: Wish } }, ({ wish }) =>
+  plan(wish).pipe(
+    Effect.match({
+      onSuccess: (steps) => Message.Routed({ steps }),
+      onFailure: () => Message.Routed({ steps: fallbackSteps(wish) })
+    })
+  ))
 
 const SheetTabs = Gpui.component({ name: "SheetTabs", model: Model, message: Message }).make({
   init: ($) => $.set(initial).run(FetchTitles.make({}), LoadPanels.make({})),
@@ -409,7 +418,8 @@ const SheetTabs = Gpui.component({ name: "SheetTabs", model: Model, message: Mes
       GotWidths: ({ widths }) => $.evolve({ widths }),
       LoadedPanels: ({ panels }) => $.evolve({ panels }),
       PolledTitles: () => $.run(FetchTitles.make({})),
-      GotTitles: ({ titles }) => JSON.stringify(titles) === JSON.stringify(m.titles) ? $ : $.evolve({ titles }),
+      GotTitles: ({ titles }) =>
+        JSON.stringify(titles) === JSON.stringify(m.titles) ? $ : $.evolve({ titles }).run(GpuiCommand.setShared(TAB_TITLES_KEY, titles)),
       TitlesFailed: () => $,
       Pressed: ({ id, clicks }) =>
         $.evolve({ pressed: id }).run(...(clicks === 2 ? [GpuiCommand.run("tab.rename", { id })] : [])),
@@ -453,6 +463,8 @@ const SheetTabs = Gpui.component({ name: "SheetTabs", model: Model, message: Mes
       },
       Lined: ({ prev }) => $.run(GpuiCommand.run(prev ? "tab.prev" : "tab.next")),
       RowResized: ({ width }) => width === m.rowWidth ? $ : $.evolve({ rowWidth: width }),
+      NewTab: () => m.entering ? $ : $.evolve({ entering: true }).run(Enter.make({ wish: { fallback: "tab" } })),
+      Routed: ({ steps }) => $.evolve({ entering: false }).run(...toCommands(steps)),
       ScrollResized: () => {
         const { active } = shownTabs(m)
         return active >= 0 ? $.run(GpuiCommand.scrollToItem("tabs", active)) : $
@@ -462,6 +474,7 @@ const SheetTabs = Gpui.component({ name: "SheetTabs", model: Model, message: Mes
     return step.evolve(plan.patch).run(...plan.commands)
   },
   subscriptions: () => [
+    Subscription.make("potb.new-tab", newTabStream(hostCommands()).pipe(Stream.map(() => Message.NewTab()))),
     HerdrState.watch(
       "spaces",
       (host) =>
@@ -554,8 +567,7 @@ const SheetTabs = Gpui.component({ name: "SheetTabs", model: Model, message: Mes
       buttons: win?.buttons ?? false,
       windows,
       sidebarHidden: sidebar?.hidden ?? false,
-      files: enabled.includes("files"),
-      changes: enabled.includes("changes")
+      files: enabled.includes("files")
     })
     const { compact } = bp
 
@@ -586,7 +598,7 @@ const SheetTabs = Gpui.component({ name: "SheetTabs", model: Model, message: Mes
         model.panes.find((p) => p.tab === c.id && p.focused) ??
         model.panes.find((p) => p.tab === c.id)
       const program = lead?.program ?? null
-      const name = label({
+      const name = tabLabel({
         name: c.name,
         named: c.named,
         title: lead?.title ?? "",
@@ -695,7 +707,6 @@ const SheetTabs = Gpui.component({ name: "SheetTabs", model: Model, message: Mes
         h.div.flex_1(),
         h.row.h(TAB_HEIGHT).self_end().flex_none().items_center().children(
           bp.panelIcons && enabled.includes("files") ? panelButton("files", "Files", "mods/files/file.svg") : null,
-          bp.panelIcons && enabled.includes("changes") ? panelButton("changes", "Changes", "mods/changes/changes.svg") : null,
           win?.buttons
             ? h.row.ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none().children(
               caption("minimize", "Minimize", "min", "minimize"),

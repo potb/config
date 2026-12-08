@@ -1,4 +1,6 @@
-import { Gpui, GpuiCommand, HerdrState, Schema, UiSchema } from "../lib/effect-gpui.js"
+import { Command, Effect, Gpui, GpuiCommand, HerdrState, Schema, UiSchema } from "../lib/effect-gpui.js"
+import { fallbackSteps, plan, Step, Wish } from "../new-menu/entry.js"
+import { toCommands } from "../repo/repo.js"
 
 const Target = Schema.Struct({
   id: Schema.optional(Schema.String),
@@ -29,7 +31,8 @@ const Message = UiSchema.TaggedEnum({
   Moved: { step: Schema.Number },
   Chose: { index: Schema.Number },
   Entered: {},
-  Dismissed: {}
+  Dismissed: {},
+  Routed: { steps: Schema.Array(Step) }
 })
 
 const Model = Schema.Struct({
@@ -37,12 +40,15 @@ const Model = Schema.Struct({
   props: Props,
   terminals: Schema.Array(Terminal),
   panes: Schema.Array(Schema.String),
-  keys: Schema.Array(Binding)
+  keys: Schema.Array(Binding),
+  launching: Schema.Boolean
 })
 
-const initial = Model.make({ at: 0, props: {}, terminals: [], panes: [], keys: [] })
+const initial = Model.make({ at: 0, props: {}, terminals: [], panes: [], keys: [], launching: false })
 
-const item = (label = "", command = "", args = {}) => ({ label, command, args })
+const NO_WISH = Schema.decodeUnknownSync(Schema.UndefinedOr(Wish))(undefined)
+
+const item = (label = "", command = "", args = {}, wish = NO_WISH) => ({ label, command, args, wish })
 
 const items = (model = initial) => {
   const { tab, target = {} } = model.props
@@ -75,7 +81,11 @@ const items = (model = initial) => {
     case "tab":
       return [
         item("Rename", "tab.rename", { id: target.id }),
-        item("New tab", "tab.new", { space: target.space }),
+        item("New tab", "tab.new", { space: target.space }, {
+          ...(target.space === undefined ? {} : { space: target.space }),
+          ...(target.id === undefined ? {} : { tab: target.id }),
+          fallback: "tab"
+        }),
         item("Close", "tab.close", { id: target.id })
       ]
     case "space":
@@ -126,9 +136,17 @@ const separated = (list = items(), i = 0) => {
 
 const dismiss = (props = initial.props) => (props.overlay === undefined ? [] : [GpuiCommand.closeOverlay(props.overlay)])
 
+const Enter = Command.make("Menu.enter", { args: { wish: Wish } }, ({ wish }) =>
+  plan(wish).pipe(
+    Effect.match({
+      onSuccess: (steps) => Message.Routed({ steps }),
+      onFailure: () => Message.Routed({ steps: fallbackSteps(wish) })
+    })
+  ))
+
 const Menu = Gpui.component({ name: "Menu", props: Props, model: Model, message: Message }).make({
   init: ($) =>
-    $.set({ at: 0, props: $.props, terminals: [], panes: [], keys: [] }).run(GpuiCommand.focus("terminal-menu")),
+    $.set({ at: 0, props: $.props, terminals: [], panes: [], keys: [], launching: false }).run(GpuiCommand.focus("terminal-menu")),
   update: {
     SawTerminals: ($, { terminals }) => $.evolve({ terminals }),
     SawPanes: ($, { panes }) => $.evolve({ panes }),
@@ -139,17 +157,22 @@ const Menu = Gpui.component({ name: "Menu", props: Props, model: Model, message:
     },
     Chose: ($, { index }) => {
       const chosen = items($.model)[index]
-      return chosen === undefined
+      return chosen === undefined || $.model.launching
         ? $.model
-        : $.run(...dismiss($.model.props), GpuiCommand.run(chosen.command, chosen.args))
+        : chosen.wish === undefined
+        ? $.run(...dismiss($.model.props), GpuiCommand.run(chosen.command, chosen.args))
+        : $.evolve({ launching: true }).run(Enter.make({ wish: chosen.wish }))
     },
     Entered: ($) => {
       const chosen = items($.model)[$.model.at]
-      return chosen === undefined
+      return chosen === undefined || $.model.launching
         ? $.model
-        : $.run(...dismiss($.model.props), GpuiCommand.run(chosen.command, chosen.args))
+        : chosen.wish === undefined
+        ? $.run(...dismiss($.model.props), GpuiCommand.run(chosen.command, chosen.args))
+        : $.evolve({ launching: true }).run(Enter.make({ wish: chosen.wish }))
     },
-    Dismissed: ($) => $.run(...dismiss($.model.props))
+    Dismissed: ($) => $.run(...dismiss($.model.props)),
+    Routed: ($, { steps }) => $.run(...dismiss($.model.props), ...toCommands(steps))
   },
   subscriptions: () => [
     HerdrState.watch(

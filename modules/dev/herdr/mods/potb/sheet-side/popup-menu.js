@@ -1,22 +1,8 @@
 import { Command, Effect, Gpui, GpuiCommand, Herdr, HerdrState, Option, Schema, UiSchema } from "../lib/effect-gpui.js"
-import {
-  CoreMachine,
-  DEFAULT_COLOR,
-  formatShortcut,
-  icon,
-  MACHINES_ARGS,
-  markFill,
-  PALETTE,
-  PaletteToken,
-  parseMachines,
-  place,
-  SpaceColors
-} from "./common.js"
-
-const MENU_SCROLL_AFTER = 9
+import { DEFAULT_COLOR, formatShortcut, icon, markFill, PALETTE, PaletteToken, place, SpaceColors } from "./common.js"
 
 export const Props = Schema.Struct({
-  menu: Schema.Literals(["space", "machines"]),
+  menu: Schema.Literal("space"),
   space: Schema.optional(Schema.String),
   overlay: Schema.optional(Schema.String)
 })
@@ -33,9 +19,7 @@ const Binding = Schema.Struct({ action: Schema.String, keys: Schema.String })
 
 export const Message = UiSchema.TaggedEnum({
   Probed: { git: Schema.NullOr(GitKind) },
-  SawCore: { machines: Schema.Array(CoreMachine) },
   SawSpaces: { spaces: Schema.Array(SpaceRow) },
-  SawMachines: { names: Schema.Array(Schema.String) },
   SawKeys: { bindings: Schema.Array(Binding) },
   SawWindow: { mac: Schema.Boolean },
   SawColors: { assigned: SpaceColors.schema },
@@ -50,9 +34,7 @@ const Model = Schema.Struct({
   colorAt: Schema.Number,
   colors: Schema.Boolean,
   git: Schema.NullOr(GitKind),
-  coreMachines: Schema.Array(CoreMachine),
   spaces: Schema.Array(SpaceRow),
-  machineNames: Schema.Array(Schema.String),
   bindings: Schema.Array(Binding),
   mac: Schema.Boolean,
   assigned: SpaceColors.schema
@@ -61,21 +43,18 @@ const Model = Schema.Struct({
 const Go = UiSchema.TaggedEnum({
   Run: { name: Schema.String, args: Schema.Record(Schema.String, Schema.Unknown) },
   Worktree: { action: Schema.Literals(["new", "open", "remove"]) },
-  AddMachine: {},
   Colors: {}
 })
 
 const NO_GO = Schema.decodeUnknownSync(Go)({ _tag: "Colors" })
 
 const initial = Model.make({
-  props: { menu: "machines" },
+  props: { menu: "space" },
   at: 0,
   colorAt: -1,
   colors: false,
   git: null,
-  coreMachines: [],
   spaces: [],
-  machineNames: [],
   bindings: [],
   mac: false,
   assigned: {}
@@ -113,34 +92,7 @@ const spaceItems = (model = initial) => {
   ]
 }
 
-const machineItems = (model = initial) => {
-  const active = model.spaces.find((s) => s.active)?.machine ?? null
-  const homes = [null, ...model.spaces.map((s) => s.machine)]
-  const known = homes.filter((name, i) => homes.indexOf(name) === i)
-  const remote = [...new Set([...model.machineNames, ...model.coreMachines.map((m) => m.name)].filter(Boolean))]
-    .sort()
-    .filter((name) => !known.includes(name))
-  return [
-    ...[...known, ...remote].map((name) => {
-      const own = model.spaces.filter((s) => s.machine === name)
-      const target = own.filter((s) => s.active).at(-1) ?? own[0]
-      return entry(
-        name ?? "This computer",
-        name ? "server" : "monitor",
-        target
-          ? Go.Run({ name: "space.select", args: { id: target.id } })
-          : Go.Run({ name: "space.new", args: { machine: name ?? "" } }),
-        { checked: name === active }
-      )
-    }),
-    entry("Add machine", "plus", Go.AddMachine()),
-    entry("Manage machines", "settings", Go.Run({ name: "app.settings", args: { section: "machines" } }))
-  ]
-}
-
-const items = (model = initial) => (model.props.menu === "space" ? spaceItems(model) : machineItems(model))
-
-const scrolls = (model = initial) => model.props.menu === "machines" && items(model).length > MENU_SCROLL_AFTER
+const items = (model = initial) => spaceItems(model)
 
 const closing = (model = initial, command = GpuiCommand.run("", {})) =>
   model.props.overlay === undefined ? command : GpuiCommand.sequence(GpuiCommand.closeOverlay(model.props.overlay), command)
@@ -166,10 +118,6 @@ const activation = (model = initial, index = 0) => {
           })
         )
       ]
-    }),
-    AddMachine: () => ({
-      toggle: false,
-      commands: [closing(model, GpuiCommand.openOverlay({ mod: "machine-add", kind: "dialog", width: 560 }))]
     })
   })
 }
@@ -202,27 +150,17 @@ const ProbeGit = Command.make("ProbeGit", { args: { space: Schema.String } }, ({
     })
   ))
 
-const LoadCore = Command.make("LoadCore", {}, () =>
-  Herdr.hc(MACHINES_ARGS).pipe(
-    Effect.match({
-      onSuccess: (result) => Message.SawCore({ machines: parseMachines(result) ?? [] }),
-      onFailure: () => Message.SawCore({ machines: [] })
-    })
-  ))
-
 const wrapped = (at = 0, step = 0, count = 1) => (at + step + count) % count
 
 export const PopupMenu = Gpui.component({ name: "PopupMenu", props: Props, model: Model, message: Message }).make({
   init: ($) =>
     $.set({ ...initial, props: $.props }).run(
       GpuiCommand.focus("sidebar-menu"),
-      $.props.menu === "space" ? ProbeGit.make({ space: $.props.space ?? "" }) : LoadCore.make({})
+      ProbeGit.make({ space: $.props.space ?? "" })
     ),
   update: {
     Probed: ($, { git }) => $.evolve({ git }),
-    SawCore: ($, { machines }) => $.evolve({ coreMachines: machines }),
     SawSpaces: ($, { spaces }) => $.evolve({ spaces }),
-    SawMachines: ($, { names }) => $.evolve({ machineNames: names }),
     SawKeys: ($, { bindings }) => $.evolve({ bindings }),
     SawWindow: ($, { mac }) => $.evolve({ mac }),
     SawColors: ($, { assigned }) => $.evolve({ assigned }),
@@ -243,8 +181,7 @@ export const PopupMenu = Gpui.component({ name: "PopupMenu", props: Props, model
         case "up":
         case "down": {
           const at = wrapped(model.at, key === "down" ? 1 : -1, count)
-          const moved = $.evolve({ at, colorAt: -1 })
-          return scrolls(model) ? moved.run(GpuiCommand.scrollToItem("menu", at)) : moved
+          return $.evolve({ at, colorAt: -1 })
         }
         case "left":
         case "right":
@@ -273,11 +210,6 @@ export const PopupMenu = Gpui.component({ name: "PopupMenu", props: Props, model
       (spaces) => Message.SawSpaces({ spaces })
     ),
     HerdrState.watch(
-      "machines",
-      (host) => host.machines().flatMap((m) => (m.name === null ? [] : [m.name])),
-      (names) => Message.SawMachines({ names })
-    ),
-    HerdrState.watch(
       "keys",
       (host) => host.keys().filter((b) => b.section === "global").map((b) => ({ action: b.action, keys: b.keys })),
       (bindings) => Message.SawKeys({ bindings })
@@ -303,10 +235,7 @@ export const PopupMenu = Gpui.component({ name: "PopupMenu", props: Props, model
           (model.colors && (e.key === "left" || e.key === "right"))
           ? Message.Keyed({ key: e.key })
           : undefined, { preventDefault: true })
-    const frame = scrolls(model)
-      ? root.h(300).overflow_y_scrollbar().mode("hover").track_scroll(Gpui.scrollRef("menu"))
-      : root
-    return frame.children(
+    return root.children(
       ...list.map((item, i) => {
         const colorRow = item.go._tag === "Colors"
         const base = h.row.id(`menu-item-${i}`)
