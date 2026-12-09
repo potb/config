@@ -561,13 +561,11 @@ runtime directory and links each one to the path the tool already reads:
 | `linear-key` | `secrets/herdr.yaml`, `linear-key` | `linear/key` | `tools/scan-ship.py` |
 | `herdr-ship-repo` | `secrets/private.yaml`, `ship-repo` | `ship-repo.json` | `tools/scan-ship.py` |
 | `ai-spend-openrouter-key` | `secrets/herdr.yaml`, `openrouter-key` | `ai-spend/openrouter.key` | `tools/ai-spend.mjs` |
-| `ai-spend-vercel-key` | `secrets/herdr.yaml`, `vercel-ai-key` | `ai-spend/vercel.key` | `tools/ai-spend.mjs`, OpenCode, agentmemory in client mode |
+| `ai-spend-vercel-key` | `secrets/herdr.yaml`, `vercel-ai-key` | `ai-spend/vercel.key` | `tools/ai-spend.mjs`, OpenCode |
 
 The links and the decrypted files belong to `potb`, since the Home Manager
 module runs as the user. The two ai-spend keys have mode `0600`, which is what
-`ai-spend.mjs` sets on them anyway. `vercel-ai-key` is the same AI Gateway key
-that agentmemory reads on charon (`agentmemory-gateway-key`), so the file holds
-one key under two secret names.
+`ai-spend.mjs` sets on them anyway.
 
 Mods and tools do not name the owner's work either. The repository the ship
 board watches comes from `ship-repo.json`

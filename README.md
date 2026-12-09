@@ -24,9 +24,6 @@ nh darwin switch . -H kerberos
 Meeting notes (detection, recording, transcription) are described in
 [docs/meeting-notes.md](docs/meeting-notes.md).
 
-Persistent agent memory (agentmemory, shared by Claude Code and OpenCode) is
-described in [docs/agentmemory.md](docs/agentmemory.md).
-
 ### Format
 
 ```bash
@@ -269,19 +266,15 @@ These steps take a freshly installed Mac to a working `kerberos`, in order.
 
 11. Join the tailnet with `tailscale up` from the Tailscale app.
 
-12. Create `~/.config/agentmemory/client.env` with `AGENTMEMORY_URL` and
-    `AGENTMEMORY_SECRET`, so the agents reach the agentmemory server on charon.
-    See [docs/agentmemory.md](docs/agentmemory.md#several-machines).
-
-13. Sign in the tools behind the herdr-app mods, whose keys sops already
+12. Sign in the tools behind the herdr-app mods, whose keys sops already
     provides: `gh auth login`, `claude auth login` and `vercel login`. See
     [docs/herdr.md](docs/herdr.md#credentials).
 
-14. Grant the macOS permissions activation cannot: Accessibility for
+13. Grant the macOS permissions activation cannot: Accessibility for
     AeroSpace, Karabiner, Raycast and LinearMouse, approval of the Karabiner
     driver extension, and Full Disk Access where a tool asks for it.
 
-15. Install the git hooks:
+14. Install the git hooks:
 
     ```bash
     lefthook install
