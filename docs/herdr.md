@@ -567,6 +567,14 @@ The links and the decrypted files belong to `potb`, since the Home Manager
 module runs as the user. The two ai-spend keys have mode `0600`, which is what
 `ai-spend.mjs` sets on them anyway.
 
+The `claude` and `opencode` commands are wrappers that read the Vercel key into
+`AI_GATEWAY_API_KEY` when it is not already set, then start the agent. The
+agents, and the hooks and tools they run, reach the AI Gateway without a key
+file of their own, and the key stays out of the shell environment. The wrappers
+also set, as defaults the caller can override, the variables of
+`modules/agents/agent-env.json`, a JSON object of names and values kept under
+git-crypt because the names point at private work.
+
 Mods and tools do not name the owner's work either. The repository the ship
 board watches comes from `ship-repo.json`
 (`{"repo": "<owner>/<name>", "dir": "<local clone>"}`). Without it

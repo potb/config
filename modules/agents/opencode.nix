@@ -17,9 +17,18 @@
 
     opencode2 = inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.opencode2;
 
-    opencode = pkgs.runCommand "opencode-${opencode2.version}" {} ''
+    gatewayKeyExport = ''
+      key_file="$HOME/.config/herdr-app/data/ai-spend/vercel.key"
+      if [ -z "''${AI_GATEWAY_API_KEY:-}" ] && [ -r "$key_file" ]; then
+        export AI_GATEWAY_API_KEY="$(cat "$key_file")"
+      fi
+    '';
+
+    agentEnvFlags = lib.concatStringsSep " " (lib.mapAttrsToList (name: value: "--set-default ${lib.escapeShellArg name} ${lib.escapeShellArg value}") (lib.importJSON ./agent-env.json));
+
+    opencode = pkgs.runCommand "opencode-${opencode2.version}" {nativeBuildInputs = [pkgs.makeWrapper];} ''
       mkdir -p $out/bin
-      ln -s ${opencode2}/bin/opencode2 $out/bin/opencode
+      makeWrapper ${opencode2}/bin/opencode2 $out/bin/opencode --run ${lib.escapeShellArg gatewayKeyExport} ${agentEnvFlags}
     '';
 
     mcpServers =

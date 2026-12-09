@@ -92,9 +92,27 @@
     mcpFile = pkgs.writeText "claude-mcp.json" (builtins.toJSON mcpServers);
 
     claudeSkills = withHomeDir "claude-skills-local" ./claude/skills;
+
+    gatewayKeyExport = ''
+      key_file="$HOME/.config/herdr-app/data/ai-spend/vercel.key"
+      if [ -z "''${AI_GATEWAY_API_KEY:-}" ] && [ -r "$key_file" ]; then
+        export AI_GATEWAY_API_KEY="$(cat "$key_file")"
+      fi
+    '';
+
+    agentEnvFlags = lib.concatStringsSep " " (lib.mapAttrsToList (name: value: "--set-default ${lib.escapeShellArg name} ${lib.escapeShellArg value}") (lib.importJSON ./agent-env.json));
+
+    claudeCode = pkgs.symlinkJoin {
+      name = "claude-code-${llmAgents.claude-code.version}";
+      paths = [llmAgents.claude-code];
+      nativeBuildInputs = [pkgs.makeWrapper];
+      postBuild = ''
+        wrapProgram $out/bin/claude --run ${lib.escapeShellArg gatewayKeyExport} ${agentEnvFlags}
+      '';
+    };
   in {
     home.packages = [
-      llmAgents.claude-code
+      claudeCode
       (
         if isLinux
         then
