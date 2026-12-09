@@ -92,6 +92,18 @@ Wayland stack and `gui/darwin` is a tiling window manager, and the loader picks
 between them from the host's platform. Architecture is not a trait; the handful
 of packages that differ use `lib.optionals` in place.
 
+### PATH order
+
+Nix-managed directories always come first on PATH. The last step of the zsh
+init (`modules/base/shell.nix`) moves every entry under `/nix`, `/run/wrappers`,
+`/run/current-system`, `/etc/profiles/per-user`, `~/.nix-profile` and
+`~/.local/state/nix` ahead of the rest, keeping their relative order and
+dropping duplicates. fnm's Node, `~/.local/bin` and `~/.cargo/bin` follow, so a
+binary installed by hand with the same name as a Nix one, such as an npm global
+`claude`, never shadows it. fnm switches Node versions by repointing its own
+directory, not by editing PATH, so the order holds after a `cd`. Entries that
+direnv adds later in a project still go first.
+
 ### Package channels
 
 A trait says what a machine needs. Where a package can arrive by more than one
