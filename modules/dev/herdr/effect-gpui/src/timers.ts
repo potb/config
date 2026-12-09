@@ -32,7 +32,7 @@ interface Registry {
   }
 }
 
-const registryKey = Symbol.for("effect-gpui/timers/v3")
+const registryKey = Symbol.for("effect-gpui/timers/v4")
 
 const ownerless = { owner: null }
 
@@ -41,6 +41,19 @@ const globals = globalThis as unknown as Record<PropertyKey, unknown>
 const original = <F>(name: string): F | undefined => {
   const value = globals[name]
   return typeof value === "function" ? (value.bind(globalThis) as F) : undefined
+}
+
+const evict = (registry: Registry, context: TimerContext): void => {
+  for (const scheduled of registry.tasks.values()) {
+    if (scheduled.context !== context) continue
+    stopScheduled(scheduled)
+    scheduled.context = undefined
+    try {
+      place(registry, scheduled)
+    } catch {
+      continue
+    }
+  }
 }
 
 const place = (registry: Registry, scheduled: Scheduled): void => {
@@ -53,6 +66,7 @@ const place = (registry: Registry, scheduled: Scheduled): void => {
       return
     } catch {
       contexts.pop()
+      evict(registry, context)
     }
   }
   scheduled.context = undefined
@@ -130,7 +144,7 @@ const install = (): Registry => {
       registry,
       (timer, run) => timer.after(delay, run, ownerless),
       (id) => {
-        registry.tasks.delete(id)
+        if (!registry.tasks.delete(id)) return
         f(...args)
       },
       fallback.setTimeout === undefined ? undefined : (run) => fallback.setTimeout!(run, delay),
@@ -159,19 +173,30 @@ const release = (context: TimerContext): void => {
   const at = contexts.indexOf(context)
   if (at < 0) return
   contexts.splice(at, 1)
-  for (const [id, scheduled] of registry.tasks) {
+  for (const scheduled of registry.tasks.values()) {
     if (scheduled.context !== context) continue
     stopScheduled(scheduled)
     try {
       place(registry, scheduled)
     } catch {
-      registry.tasks.delete(id)
+      continue
     }
   }
 }
 
+const isWaiting = (scheduled: Scheduled): boolean =>
+  scheduled.context === undefined && scheduled.task === undefined && scheduled.handle === undefined
+
 export const installTimers = (context: TimerContext): () => void => {
   const contexts = registry.contexts
   if (!contexts.includes(context)) contexts.push(context)
+  for (const scheduled of registry.tasks.values()) {
+    if (!isWaiting(scheduled)) continue
+    try {
+      place(registry, scheduled)
+    } catch {
+      break
+    }
+  }
   return () => release(context)
 }

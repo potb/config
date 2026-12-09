@@ -2,6 +2,7 @@ import { div, View, type AsyncContext, type Context, type Element, type FocusHan
 import { ScrollHandle, v_flex } from "gpui-base"
 import * as herdr from "herdr"
 import * as Cause from "effect/Cause"
+import * as Clock from "effect/Clock"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import type * as Fiber from "effect/Fiber"
@@ -11,7 +12,11 @@ import * as Stream from "effect/Stream"
 import type * as Component from "effect/ui/Component"
 import * as Renderer from "effect/ui/Renderer"
 import { Handles, live, Reads, type ScrollStrategy } from "./GpuiHost.ts"
+import { makeClock } from "./clock.ts"
 import { makeHost, replayRoot, type GNode } from "./Host.ts"
+import { makeRescue, monotonicNow, rescueAfter } from "./rescue.ts"
+import { makeScheduler } from "./scheduler.ts"
+import { trace } from "./trace.ts"
 import { type FocusName, type ReplayEnv, type ScrollName, themed, type Theme } from "./Theme.ts"
 import { installTimers } from "./timers.ts"
 import type { Elements } from "./Vocabulary.ts"
@@ -206,10 +211,11 @@ class ReadSet {
     if (this.#pending.length > 0) this.#changed()
   }
 
-  flush(): void {
+  flush(): number {
     const pending = this.#pending
     this.#pending = []
     for (const deliver of pending) deliver()
+    return pending.length
   }
 }
 
@@ -226,6 +232,13 @@ interface RuntimeOptions {
   readonly scroll?: ReadonlyArray<string> | undefined
 }
 
+const stallAfter = 30000
+
+const labelOf = (component: AnyComponent): string => {
+  const name = (component as { readonly definition?: { readonly name?: unknown } }).definition?.name
+  return typeof name === "string" && name !== "" ? name : "view"
+}
+
 const makeView = (options: RuntimeOptions | undefined, pick: (props: unknown) => Mounting): ViewClass => {
   const layer = (options?.layer ?? Layer.empty) as Layer.Layer<never, unknown>
   return class EffectGpuiView extends View {
@@ -237,6 +250,16 @@ const makeView = (options: RuntimeOptions | undefined, pick: (props: unknown) =>
     #done = false
     #wake: (() => void) | undefined = undefined
     #ops: Array<Op> = []
+    #cx: AsyncContext | undefined = undefined
+    #pump = 0
+    #owed: number | undefined = undefined
+    #checking = false
+    #label = "view"
+    #committedAt = 0
+    #deliveredAt = 0
+    #renderedAt = 0
+    #stalled = false
+    readonly #rescue = makeRescue()
     readonly #focus = new Map<string, FocusHandle>()
     readonly #scroll = new Map<string, ScrollHandle>()
     readonly #reads = new ReadSet(() => this.#poke())
@@ -257,9 +280,15 @@ const makeView = (options: RuntimeOptions | undefined, pick: (props: unknown) =>
       this.#release = installTimers(cx)
       for (const name of options?.focus ?? []) this.#focus.set(name, cx.focus_handle())
       for (const name of options?.scroll ?? []) this.#scroll.set(name, ScrollHandle.new())
-      const { host, root } = makeHost(() => this.#signal())
+      const { host, root } = makeHost(() => {
+        this.#committedAt = monotonicNow()
+        this.#stalled = false
+        this.#signal()
+      })
       this.#root = root
+      this.#cx = cx
       const mounting = pick(props ?? hostProps() ?? {})
+      this.#label = labelOf(mounting.component)
       const program = Renderer.mount(mounting.component, mounting.props as never, root, {
         fallback: (failure, h) =>
           h.div.text_color(themed((t) => t.blocked)).children(truncate(Cause.pretty(failure.cause)))
@@ -270,40 +299,93 @@ const makeView = (options: RuntimeOptions | undefined, pick: (props: unknown) =>
         Effect.provide(layer),
         Effect.provide(Layer.succeed(Handles, this.#handles())),
         Effect.provide(Layer.succeed(Reads, { register: (read, equals) => this.#reads.register(read, equals) })),
-        Effect.provide(live)
+        Effect.provide(live),
+        Effect.provideService(Clock.Clock, makeClock(cx.timer, this.#rescue))
       ) as Effect.Effect<never, unknown>
-      const fiber = Effect.runFork(program)
+      const scheduler = makeScheduler(cx.timer, this.#rescue, (error) =>
+        trace(this.#label, "task-threw", error instanceof Error ? `${error.message} ${error.stack ?? ""}`.slice(0, 600) : String(error))
+      )
+      const fiber = Effect.runFork(program, { scheduler })
       this.#fiber = fiber
       fiber.addObserver((exit) => {
         this.#releaseTimers()
         this.#done = true
         if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
           this.#failure = truncate(Cause.pretty(exit.cause))
+          trace(this.#label, "failed", this.#failure.slice(0, 300))
         }
         this.#signal()
       })
-      cx.spawn(async (task) => {
-        await null
-        for (;;) {
-          if (!this.#dirty && this.#ops.length === 0 && !this.#reads.pending) {
-            await new Promise<void>((resolve) => {
-              this.#wake = resolve
-            })
-          }
-          for (const op of this.#ops.splice(0)) op(task)
-          this.#reads.flush()
-          if (this.#dirty) {
-            this.#dirty = false
-            try {
-              task.notify()
-            } catch {
-              this.#stop()
-              return
+      this.#startPump()
+    }
+
+    #startPump(): void {
+      const cx = this.#cx
+      if (cx === undefined) return
+      const generation = ++this.#pump
+      try {
+        cx.spawn(async (task) => {
+          await null
+          for (;;) {
+            if (generation !== this.#pump) return
+            if (!this.#dirty && this.#ops.length === 0 && !this.#reads.pending) {
+              this.#owed = undefined
+              await new Promise<void>((resolve) => {
+                this.#wake = resolve
+              })
+              if (generation !== this.#pump) return
             }
+            this.#owed = undefined
+            for (const op of this.#ops.splice(0)) op(task)
+            if (this.#reads.flush() > 0 && this.#deliveredAt <= this.#committedAt) this.#deliveredAt = monotonicNow()
+            if (this.#dirty) {
+              this.#dirty = false
+              try {
+                task.notify()
+              } catch (error) {
+                trace(this.#label, "notify-failed", String(error))
+                this.#stop()
+                return
+              }
+            }
+            if (this.#done) return
           }
-          if (this.#done) return
-        }
-      })
+        })
+      } catch (error) {
+        trace(this.#label, "spawn-failed", String(error))
+      }
+    }
+
+    #check(): void {
+      this.#checking = false
+      if (this.#done) return
+      const late = this.#rescue.rescue()
+      if (late.length > 0) trace(this.#label, "rescued", late.join(", "))
+      const now = monotonicNow()
+      if (!this.#stalled && this.#deliveredAt > this.#committedAt && now - this.#deliveredAt > stallAfter) {
+        this.#stalled = true
+        const age = (at: number) => (at === 0 ? "never" : `${Math.round((now - at) / 1000)}s ago`)
+        trace(
+          this.#label,
+          "stalled",
+          `reads delivered ${age(this.#deliveredAt)}, last commit ${age(this.#committedAt)}, last render ${age(this.#renderedAt)}, ` +
+            `owed ${this.#owed === undefined ? "no" : age(this.#owed)}, timers listed ${this.#rescue.size()}, ops ${this.#ops.length}`
+        )
+      }
+      const owed = this.#owed
+      if (owed === undefined) return
+      const waited = monotonicNow() - owed
+      if (waited <= rescueAfter) return
+      trace(this.#label, "pump-restarted", `${Math.round(waited)}ms without running`)
+      this.#owed = monotonicNow()
+      this.#wake = undefined
+      this.#startPump()
+    }
+
+    #scheduleCheck(): void {
+      if (this.#checking) return
+      this.#checking = true
+      Promise.resolve().then(() => this.#check())
     }
 
     #handles(): Handles["Service"] {
@@ -336,6 +418,7 @@ const makeView = (options: RuntimeOptions | undefined, pick: (props: unknown) =>
     }
 
     #poke(): void {
+      if (this.#owed === undefined) this.#owed = monotonicNow()
       const wake = this.#wake
       this.#wake = undefined
       wake?.()
@@ -368,13 +451,16 @@ const makeView = (options: RuntimeOptions | undefined, pick: (props: unknown) =>
     }
 
     override close(_cx: AsyncContext): void {
+      this.#pump++
       this.#stop()
       this.#releaseTimers()
       this.#releaseHandles()
     }
 
     override render(_cx: Context): Element | string {
+      this.#renderedAt = monotonicNow()
       this.#reads.poll()
+      this.#scheduleCheck()
       const root = this.#root
       const theme = currentTheme()
       const content = root === undefined ? "" : replayRoot(root, { theme, ...this.#env })

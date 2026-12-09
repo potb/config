@@ -31,6 +31,7 @@ export const fakeContext = () => {
     if (cx.disposed) throw new Error("the view of this context is closed")
   }
   const ownerOf = (opts) => (opts !== undefined && "owner" in opts ? opts.owner : cx)
+  const started = new Set()
   const track = (cancel, owner = cx) => {
     const tasks = owner === null ? new Set() : ownedTasks(owner)
     let live = true
@@ -39,16 +40,22 @@ export const fakeContext = () => {
         if (!live) return
         live = false
         tasks.delete(task)
+        started.delete(task)
         cancel()
       },
       finish() {
         live = false
         tasks.delete(task)
+        started.delete(task)
       },
       is_done: () => !live
     }
     tasks.add(task)
+    started.add(task)
     return task
+  }
+  const cancelStarted = () => {
+    for (const task of [...started]) task.cancel()
   }
   const dropOwned = () => {
     for (const task of [...ownedTasks(cx)]) task.cancel()
@@ -129,9 +136,13 @@ export const fakeContext = () => {
     drop() {
       dropOwned()
     },
+    reload() {
+      cancelStarted()
+    },
     dispose() {
       cx.disposed = true
       dropOwned()
+      cancelStarted()
     }
   }
   return cx
