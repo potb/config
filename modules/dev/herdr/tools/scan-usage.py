@@ -71,7 +71,7 @@ def ask_claude():
 
 def main():
     old = cached()
-    if old and old.get("limits") and time.time() * 1000 - old.get("ts", 0) < FRESH_S * 1000:
+    if old and old.get("limits") and 0 <= time.time() * 1000 - old.get("ts", 0) < FRESH_S * 1000:
         sys.stdout.write(json.dumps(old))
         return
     resp, err = ask_claude()

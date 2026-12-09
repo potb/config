@@ -1,9 +1,11 @@
 import { Clock, Command, Effect, Gpui, GpuiCommand, Herdr, Schema, Stream, Subscription, UiSchema } from "../lib/effect-gpui.js"
+import { staleLabel } from "../stale.js"
 
 const HEADER_H = 41
 const ROW_H = 46
 const NOTE_H = 26
 const BOTTOM_PAD = 10
+const STALE_MS = 16 * 60000
 
 const Limit = Schema.Struct({
   label: Schema.String,
@@ -22,14 +24,15 @@ const Usage = Schema.Struct({
 
 const Message = UiSchema.TaggedEnum({
   Polled: {},
-  Scanned: { usage: Usage },
-  ScanFailed: {},
+  Scanned: { usage: Usage, at: Schema.Number },
+  ScanFailed: { at: Schema.Number },
   Ticked: { now: Schema.Number }
 })
 
 const Model = Schema.Struct({
   usage: Schema.NullOr(Usage),
   failed: Schema.Boolean,
+  at: Schema.Number,
   now: Schema.Number,
   px: Schema.Number
 })
@@ -42,13 +45,13 @@ const ScanUsage = Command.make("ScanUsage", {}, () =>
     })
     return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Usage))(result.stdout)
   }).pipe(
-    Effect.match({
-      onSuccess: (usage) => Message.Scanned({ usage }),
-      onFailure: () => Message.ScanFailed()
-    })
+    Effect.match({ onSuccess: (usage) => usage, onFailure: () => null }),
+    Effect.flatMap((usage) =>
+      Effect.map(Clock.currentTimeMillis, (at) => (usage ? Message.Scanned({ usage, at }) : Message.ScanFailed({ at })))
+    )
   ))
 
-const initial = Model.make({ usage: null, failed: false, now: 0, px: HEADER_H })
+const initial = Model.make({ usage: null, failed: false, at: 0, now: 0, px: HEADER_H })
 
 const resize = (px = HEADER_H) => GpuiCommand.run("layout.resize", { id: "claude-usage", px })
 
@@ -96,8 +99,8 @@ const ClaudeUsage = Gpui.component({ name: "ClaudeUsage", model: Model, message:
   update: ($, message) => {
     const step = Message.match(message, {
       Polled: () => $.run(ScanUsage.make({})),
-      Scanned: ({ usage }) => $.evolve({ usage, failed: false }),
-      ScanFailed: () => $.evolve({ failed: true }),
+      Scanned: ({ at, usage }) => $.evolve({ usage, failed: false, at }),
+      ScanFailed: ({ at }) => $.evolve({ failed: true, at }),
       Ticked: ({ now }) => $.evolve({ now })
     })
     const px = heightOf(step.model)
@@ -116,7 +119,10 @@ const ClaudeUsage = Gpui.component({ name: "ClaudeUsage", model: Model, message:
   view: (h, model) => {
     const { data, limits, error } = shown(model)
     const muted = Gpui.themed((t) => t.muted)
-    const summary = !data
+    const stale = staleLabel(model.at, model.now, STALE_MS)
+    const summary = stale
+      ? { text: stale, color: Gpui.themed((t) => t.ansi3) }
+      : !data
       ? { text: "Loading", color: muted }
       : error
       ? { text: "Unavailable", color: Gpui.themed((t) => t.ansi3) }
@@ -135,7 +141,7 @@ const ClaudeUsage = Gpui.component({ name: "ClaudeUsage", model: Model, message:
           const pct = Math.round(l.percent)
           const fill = Math.min(100, Math.max(0, pct))
           const key = tone(l.percent, l.resetsAt ?? "", l.windowH ?? 0, model.now)
-          return h.col.key(`u-${l.label}`).h(ROW_H).mx(8).px(8).gap(6).justify_center().children(
+          const row = h.col.key(`u-${l.label}`).h(ROW_H).mx(8).px(8).gap(6).justify_center().children(
             h.row.gap(6).items_baseline().text_size(13).children(
               h.div.text_color(Gpui.themed((t) => t.foreground)).children(l.label),
               h.div.flex_1().text_size(12).text_color(muted).children(`resets in ${until(l.resetsAt ?? "", model.now)}`),
@@ -147,6 +153,7 @@ const ClaudeUsage = Gpui.component({ name: "ClaudeUsage", model: Model, message:
               h.div.w(`${fill}%`).h(6).rounded(3).bg(Gpui.themed((t) => t[key]))
             )
           )
+          return stale ? row.opacity(0.55) : row
         })
       )
   }

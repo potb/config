@@ -1,4 +1,5 @@
 import { Clock, Command, Component, Effect, Gpui, GpuiCommand, Herdr, Schema, Stream, Subscription, UiSchema } from "../lib/effect-gpui.js"
+import { due, isStale, staleLabel } from "../stale.js"
 
 const SHIP_EVERY = 90000
 const LINEAR_EVERY = 180000
@@ -213,8 +214,7 @@ function wrapTitle(s = "") {
 const stateOf = (model = initial) => {
   if (!model.loaded) return "loading"
   if (!model.prs) return "error"
-  const mins = model.prs.ts ? (model.now - model.prs.ts) / 60000 : 0
-  return mins > STALE_MIN ? "stale" : "ok"
+  return isStale(model.prs.ts ?? 0, model.now, STALE_MIN * 60000) ? "stale" : "ok"
 }
 
 const pxOf = (model = initial) => BORDER + HEADER_H + (stateOf(model) === "error" ? NOTE_H : 0) + model.contentH
@@ -288,8 +288,8 @@ const ShipSide = Gpui.component({ name: "ShipSide", model: Model, message: Messa
       ScanTicked: ({ now }) => {
         const next = $.evolve({ now })
         const { scanned, scanning } = $.model
-        if (scanning || now - scanned.ship < SHIP_EVERY - SLACK) return next
-        const linear = now - scanned.linear >= LINEAR_EVERY - SLACK
+        if (scanning || !due(scanned.ship, now, SHIP_EVERY - SLACK)) return next
+        const linear = due(scanned.linear, now, LINEAR_EVERY - SLACK)
         return next.evolve({ scanning: true }).run(Scan.make({ linear }))
       },
       Ticked: ({ now }) => $.evolve({ now }),
@@ -337,10 +337,9 @@ const ShipSide = Gpui.component({ name: "ShipSide", model: Model, message: Messa
       count("blockers") && plural(count("blockers"), "blocker"),
       count("flight") && `${count("flight")} in flight`
     ].filter(Boolean)
-    const mins = model.prs?.ts ? (model.now - model.prs.ts) / 60000 : 0
     const summary = st === "loading" ? { text: "Loading", color: tone.muted }
       : st === "error" ? { text: "Scan failed", color: tone.ansi3 }
-      : st === "stale" ? { text: `stale ${age(mins / 60)}`, color: tone.ansi3 }
+      : st === "stale" ? { text: staleLabel(model.prs?.ts ?? 0, model.now, STALE_MIN * 60000) ?? "stale", color: tone.ansi3 }
       : parts.length ? { text: parts.join(", "), color: tone.muted }
       : { text: "All clear", color: tone.done }
     const scrolls = model.contentH > (model.viewH ?? Infinity)
