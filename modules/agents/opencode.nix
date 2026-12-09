@@ -33,10 +33,6 @@
 
     mcpServers =
       {
-        agentmemory = {
-          type = "local";
-          command = ["${pkgs.agentmemory}/bin/agentmemory" "mcp"];
-        };
         sentry = {
           type = "remote";
           url = "https://mcp.sentry.dev/mcp";
