@@ -806,6 +806,21 @@ subscriptions: () => [
   state change reaches the mod only through the reads herdr tracks during
   render. If a read ever stops driving updates, that is a bug to report, not
   something to cover with a `Stream.tick`.
+- A changed read is offered to a Queue behind `Stream.callback`, and the
+  Queue hands it to the subscription fiber through the Effect scheduler of the
+  mount. Every view mounts with its own scheduler (`src/scheduler.ts`) whose
+  tick is a microtask, except after a long run of ticks (see Frozen
+  intrinsics). Effect UI runs every fiber of a mounted tree (Commands,
+  Subscriptions, Layer builds) on one dispatcher: its `onScheduler`
+  (`ui/internal/runtime.ts`) wraps the mount's scheduler and caches the first
+  `makeDispatcher()` it gets. A dispatcher stays marked as running until its
+  pending tick fires, so a single tick that never fires freezes every fiber
+  of that tree for good; only the mount fiber itself, started with
+  `Effect.runFork(program, { scheduler })`, has a dispatcher of its own. herdr
+  has no `setImmediate` or `MessageChannel`, so Effect's default scheduler
+  would put every tick on `setTimeout`, which is the gpui timer shim below.
+  `effect-gpui/test/scheduler.test.mjs` loses a zero-delay gpui timer and
+  checks that later reads still arrive.
 - Timers that are part of what a mod does are fine, as plain Subscriptions.
   `HerdrState.every(name, interval, message, { whenVisible })` is the tick for
   them: it drops the first tick, skips ticks while the window is hidden with
@@ -992,21 +1007,319 @@ fails with a read-only error.
 
 herdr's runtime also lacks some globals. `src/polyfills.ts` defines
 `TextEncoder` and `TextDecoder`, and `AbortController` with `AbortSignal` when
-`AbortController` is missing. `src/timers.ts` replaces `setTimeout`, `setInterval` and
-their clear functions with a shim on gpui-kit's timers. A mounted view context
-lends its `timer` to the shim, but every timer is started with
-`{ owner: null }`, so it is not tied to that view: releasing the view (a
-popup or overlay that closes, a layout block that is dropped) does not
-cancel it. A timer ends only through its clear function, which is what an
-Effect fiber calls when it is interrupted, for instance when its
-Subscription leaves the list or the component closes. Without this, a
-Subscription that a since-released view happened to start (its
-`Stream.tick` or `HerdrState.every`) would stop ticking in every other view
-that shares the runtime. When the lending context itself is gone, the next
-timer moves to another live context. The shim keeps its state in a global
-registry under `Symbol.for("effect-gpui/timers/v3")`; the version was
-bumped with this change so a mod still running the previous bundle does
-not share a registry with a different shape.
+`AbortController` is missing. `src/timers.ts` replaces `setTimeout`,
+`setInterval` and their clear functions with a shim on gpui-kit's timers.
+
+What herdr does with gpui timers, as a live probe found in 0.1.20 (a
+throwaway overlay mod that armed timers on its `cx` in `init`, then was
+closed or hot reloaded):
+
+- Closing a view cancels every task already started through its `cx`,
+  `{ owner: null }` included, although `TaskOptions` in `herdr.d.ts` says
+  `null` "outlives every view". No exception is raised anywhere.
+- A hot reload of a mod's source starts a new view without calling
+  `close()` on the old one, and cancels the old view's tasks the same way.
+- The `cx` of a closed or reloaded view still accepts new tasks: `after`
+  and `every` neither throw nor drop them, and they fire.
+
+So a task placed on another view's `cx` can be lost without a trace, and
+the view whose task it was never learns of it.
+
+Effect's own timers therefore do not use the shim. Every mount provides
+its own `Clock` (`src/clock.ts`, `Effect.provideService(Clock.Clock, ...)`
+in `src/Gpui.ts`), whose `sleep` arms a task on the mount's own
+`cx.timer`. Every fiber of the mount reads it, Commands and Subscriptions
+included, so `Effect.sleep`, `Stream.tick`, `HerdrState.every`,
+`GpuiCommand.after`, `Effect.timeout` and Schedules all tick on the
+mount's timer: they live exactly as long as the view, and closing the view
+cancels them along with its fibers.
+
+A view left behind by a hot reload is never closed, so its fiber is never
+interrupted. With the shim, its polls kept running on other views' timers
+next to the new view's. With the mount's own timer, a fiber that is
+sleeping when the reload lands stays parked for good, since herdr cancels
+that task; that covers the usual poll loop, which spends nearly all its
+time asleep. A fiber that is waiting on something else at that moment (an
+`exec`, a file watch, a render-time read) still wakes, and its next sleep
+lands on the old `cx`, which keeps firing new tasks. Nothing detects the
+reload to interrupt it, so such a fiber can live on until the window
+closes.
+
+When `timer.after` throws, the sleep falls back to the shim, which puts it
+on another live view. If no view is left to take it, the shim throws and
+the sleep fails as a defect, so the view shows the failure instead of a
+sleep that never wakes. `effect-gpui/test/clock.test.mjs` runs a
+`Stream.tick` while a newer view drops every timer, which froze it before
+this change. It also checks that closing a view cancels a pending sleep,
+that zero and infinite sleeps arm no timer and a sleep longer than the
+longest timer arms the longest one first, that a refused timer falls back
+to the shim, and that ticks the host cancels (the test fake's `reload()`)
+stop without failing the view. The fake context cancels every task
+started through it, `{ owner: null }` included, on `dispose()` and
+`reload()`, as herdr does.
+
+The shim stays for code that calls `setTimeout` or `setInterval`
+directly; none of the mods here does. It places a task on the newest live
+context registered by `installTimers`, with `{ owner: null }`. When a view
+closes through `close()`, its context leaves the registry and its tasks
+move to another live context. When the lending context throws, it leaves
+the registry and every task already placed on it moves too, and a moved
+timeout runs at most once. A context lost to a hot reload stays in the
+registry, since nothing tells the shim, and tasks already placed on it
+are lost: that is the case `src/clock.ts` exists for. When a view is
+released and no live context is left, its timers wait in the registry
+instead of being dropped, and the next view that mounts starts them. herdr
+has no native `setTimeout` to fall back on. Only a timer released from a
+view waits: one created while no view is mounted throws "effect-gpui: no
+live gpui context to run a timer on", and is never registered. A moved or
+waiting timer or interval starts over, so it runs its full delay again.
+`effect-gpui/test/timers.test.mjs` covers a waiting timeout and interval,
+the throw and clearing, and timers moving off a context that starts
+throwing, with the native timers removed. The shim keeps its state in a
+global registry under `Symbol.for("effect-gpui/timers/v4")`, on the one
+`globalThis` that every mod and every reload shares. The version is bumped
+whenever the shape or the meaning of the registry changes, so a mod still
+running a previous bundle does not share a registry it reads differently.
+
+The Effect scheduler does not tick through the shim either (see
+Render-time reads). Its tick is a microtask, which the host cannot drop.
+After 2048 microtask ticks in a row without the queue running dry, as with
+a fiber that keeps yielding, one tick goes through a zero-delay timer on
+the mount's own `cx.timer` instead, so gpui gets to run its own events and
+render between batches. This is the `maxNextTickBeforeTimer` rule of
+Effect 3's scheduler; Effect 4's `MixedScheduler` takes the tick function
+as its second argument, which is how `src/scheduler.ts` provides it.
+
+Before this went through the mount's own timer, it went through the shim,
+and a tick lost on another view left the dispatcher of the fiber that
+scheduled it marked as running for good. When that fiber is the one that
+forks a component's Commands, every Command forked after that never
+starts. The ship panel showed this for an hour: its clock moved on while
+no scan and no file read ever came back, and it said "stale 1h" until its
+own source was reloaded. The likely loss: edits to other files of the
+potb mod had been hot reloading other views meanwhile, which cancels the
+tasks on their contexts (see above). It was not caught in the act. An
+earlier version of this page said the subscription fibers kept ticking on
+dispatchers of their own. That is wrong: every fiber of a tree shares one
+dispatcher (see Render-time reads), so a tick lost there stops its
+Commands and Subscriptions alike, and why the panel's clock kept moving
+was never explained.
+
+When that zero-delay timer throws, the tick runs as a microtask instead
+and the count starts over. `effect-gpui/test/scheduler.test.mjs` runs a
+long fiber while every zero-delay timer of its view throws and checks
+that it finishes with only a few timer attempts, and runs another long
+fiber while a newer view drops every zero-delay timer and checks that it
+still finishes.
+
+#### Rescue of lost timers and of the render task
+
+A lost task on the view's own `cx` would still freeze it: a scheduler
+tick that never fires leaves its dispatcher marked as running, a sleep
+that never wakes parks its fiber, and the task started with `cx.spawn` in
+`init`, which applies host operations, flushes changed reads and calls
+`notify()`, stops every redraw if it never runs again. The sidebar tree
+froze that way on 2026-12-15, after several hot reloads of the `potb` mod:
+no redraw and no click answered, while herdr-app and the other views kept
+running, and touching `sheet-side/view.js` brought it back. Which task
+was lost was not caught.
+
+Each mount therefore keeps a rescue list (`src/rescue.ts`). Every
+zero-delay scheduler tick and every sleep that goes through `cx.timer` is
+listed with its due time, measured with `performance.now()` so a clock
+step does not move it, and leaves the list when it fires or is cancelled,
+so it runs at most once. The render task notes when it is owed work (a
+poke that found it busy or gone) and clears that when it has nothing left
+to do. Each `render()` queues a check as a microtask, since herdr
+re-renders a view when one of its tracked reads changes even when the
+view's own tasks are lost. The check runs every listed timer more than
+1 s past due, and starts a new render task, with a new generation that
+ends the old one should it ever resume, when work has been owed for more
+than 1 s.
+
+Each rescue, a failed `notify()` or `cx.spawn`, and a view failure are
+appended to `~/.config/herdr-app/data/effect-gpui-trace.log` (`src/trace.ts`,
+the last 300 lines, nothing under `herdr-app check`), with the component
+name: `rescued tick 1005ms late`, `rescued sleep ...`,
+`pump-restarted ...`.
+
+The tree froze again on 2026-12-16 with this in place and nothing in the
+file, so the lost task was none of these. Two more causes are now caught.
+Effect's `MixedScheduler` runs a dispatcher's batch of tasks in one loop:
+a task that throws ends the loop, and every task left in that batch is
+dropped, so the fibers they would have resumed never run again. The
+scheduler of a mount (`src/scheduler.ts`) wraps each task, so a throw is
+written as `task-threw` with its message and stack, and the rest of the
+batch still runs. And a view whose changed reads were handed to its
+subscriptions but which has not committed a new tree for 30 s is written
+once as `stalled`, with the ages of the last delivery, commit and render,
+whether the render task is owed work, and how many timers are listed. A
+read that changes nothing in the model also commits nothing, so a
+`stalled` line alone is not proof of a freeze; one written while the view
+is visibly frozen tells that its update loop stopped while herdr kept
+rendering it. `effect-gpui/test/rescue.test.mjs` loses a
+view's own zero-delay tick, then a sleep, then the first render task, and
+checks that each view recovers and is traced.
+
+None of these rescues reaches a tree whose flush is wedged inside Effect
+UI's kernel (see Observing a mount): nothing is lost on the effect-gpui
+side, the kernel itself has stopped scheduling flushes. That case is
+handled by remounting the view, described in Remounting a wedged tree
+below.
+
+#### Observing a mount
+
+The tree froze a third time on 2026-12-18. The file held two `stalled`
+lines, for `SheetTree` and `SheetTabs` 4 ms apart, with nothing owed and
+no timer late: clicks went unanswered, even a fold chevron whose message
+stays in the component, and native gpui hover still worked. The most
+likely cause sits in Effect UI's kernel (`ui/internal/kernel.ts`, `wake`
+and `flushNow`). `wake` returns early while `tree.scheduled` is true;
+`flushNow` sets it and clears it only after its loop ends normally, with
+no `try`/`finally`. An exception inside the loop (a deferred `tree.work`,
+a `committing` callback, a render outside the view's own `try`) leaves
+`scheduled` true for good, and every later `markDirty` is a no-op. The
+flush runs through the tree's executor (a microtask), outside any fiber,
+so no Cause, span or `task-threw` sees it; it ends as an unhandled
+rejection. `effect-gpui/test/observe.test.mjs` reproduces this: once a
+flush throws, a later click updates the model and never commits again.
+
+Every mount therefore carries its own instruments, in `src/observe.ts`,
+provided by `src/Gpui.ts` inside the mod's `layer` (so they wrap what the
+mod provides rather than replace it):
+
+- `flush-threw`. Effect UI has no public hook for a throwing flush. The
+  executor is read from the internal Reference
+  `effect/ui/internal/Executor`; `observe.ts` declares a Reference with
+  the same key, which is how Effect's `Context` finds services, so no
+  bundle patch is needed. It wraps the executor's `schedule` in a
+  `try`/`catch` that writes `flush-threw` with the stack and the summary
+  below, then rethrows. It also counts flush tasks queued, run, finished
+  and thrown, and notes the start of the one running. A task queued more
+  than 1 s without running is written once as `flush-unrun`.
+- The message log. A `MessageLog` service (`effect/ui/MessageLog`, which
+  wraps any log the mod provides) keeps the last 200 entries in memory as
+  short text (`Update /Path DomEvent:click Toggled`,
+  `CommandStarted /Path Name`, ...), counts messages, updates and
+  failures, and notes when the last update was handled. Nothing is
+  written per entry; a `Failed` entry is written as `failed-in`.
+- `Renderer.onFlush` counts `before` and `after` pairs and notes a pair
+  left open. It only registers from a fiber inside the tree, and
+  effect-gpui mounts the mod's component as is, so it is attached from
+  the first fiber of the tree that opens a span, sleeps on the mount's
+  `Clock` or registers a render-time read (`Fiber.getCurrent()`, checked
+  against the internal `effect/ui/internal/CurrentTree` Reference). A
+  view whose fibers do none of these shows `onFlush not attached`.
+- `Renderer.slowPhases` with budgets of 50 ms for an `update`, 50 ms for a
+  view and 200 ms for a flush writes `slow`, at most one line every 10 s
+  per view, with the count of the ones skipped since.
+- A `Tracer` that wraps the mod's own keeps the spans still open and the
+  last 50 finished ones (name, duration, exit) in memory. Effect UI opens a
+  span for each Command run; Subscriptions open none, so they show in the
+  message log (`SubscriptionStarted`, `Update ... Subscription:name`)
+  instead.
+
+The stall check now also runs every 2 s on the view's own
+`cx.timer.every`, so it fires when herdr stops rendering the view too.
+`herdr-app check` reloads the mod and then warns `a reload stranded
+script tasks that will never settle (1 cx.timer.every(ms, fn))`: that is
+this interval of the view the reload left behind (a reload calls no
+`close()`), and the new view starts its own from `init`. A
+view is written as `stalled` when reads were delivered or an update was
+handled after its last commit, 30 s ago. The line ends with the summary
+that `flush-threw` also carries: flush tasks queued, run, finished and
+thrown, the age of the one in flight, the `onFlush` counts, messages,
+updates and failures with the age of the last, the open and finished
+spans, and the last 10 log entries with their ages.
+
+#### Remounting a wedged tree
+
+This is a workaround for the missing `try`/`finally` in `flushNow` of
+Effect UI's kernel: once a flush throws, `tree.scheduled` stays true and
+the tree never flushes again. Until the kernel resets it on a throw,
+`src/Gpui.ts` runs a watchdog per view that tears the mount down and
+mounts the component again.
+
+The watchdog runs with the stall check, on the view's `cx.timer.every`
+(every 2 s, or half the threshold when that is shorter) and after each
+`render()`. It reads the tree's own state from the root `Renderer.mount`
+returns (`root.instance.tree`, internal to Effect UI, so a version that
+moves it makes the view write `watchdog-blind` once and never remount).
+Work is pending when `tree.scheduled` is true (a wake was requested) or
+`tree.dirty` lists an instance. It remounts when work has been pending for
+more than 5 s with no flush started or finished since (a commit, or a
+flush task of the executor that ran, finished or threw). A flush task
+that never finishes is not a trigger: the executor runs it synchronously
+and clears its start time on return and on throw, so the 2 s check never
+sees one in flight, and a task that blocks would block the check too.
+
+It does not use the `stalled` signals. A read whose value changes but
+whose update returns the same model records an `Update` and commits
+nothing, yet leaves no work pending, so it never triggers a remount.
+A healthy idle view has `scheduled` false and nothing dirty.
+
+A remount first writes `remounted` with the reason, the count in the
+current window and the same summary as `stalled`. It then starts a new
+mount with a new generation: a fresh host and root, a fresh observer
+(executor, message log, tracer, `onFlush`), a new root fiber and
+scheduler, and restarts the render task. Only then does it close the old
+observer and interrupt the old root fiber, which closes its scope and the
+old tree. The commit callback and the exit observer of the old mount
+check the generation and are ignored, so the old fiber ending neither
+marks the view done nor releases its timers. The view keeps its `cx`,
+its timer registration with the shim, its interval, its rescue list, its
+focus and scroll handles and its render-time read set. Sleeps of the old
+fibers leave the rescue list when the interrupt cancels them, and their
+reads leave the read set when their scope closes.
+
+The component's local state is lost: the new mount runs `init` again.
+Anything kept outside the tree, in `Storage`, in herdr state read through
+`HerdrState`, or in module state, is read again by the new mount.
+
+At most 3 remounts per view in 10 min; past that the view writes
+`remount-gave-up` once, with the same summary, and stays as it is until a
+commit or the oldest remount leaves the window. The thresholds are an
+option of `Gpui.view` and `Gpui.viewBy`:
+`watchdog: { after: 5000, limit: 3, window: 600000 }` (milliseconds), or
+`watchdog: false` to turn it off, which `test/observe.test.mjs` does to
+keep the wedged tree for its `stalled` check.
+
+`effect-gpui/test/watchdog.test.mjs` wedges a view with a clock that
+throws inside one flush task, checks that it is remounted only after the
+threshold, that the line carries the summary, that the new mount reloads
+state kept outside the tree and handles clicks again. After the remount
+only one render task is still running and the view's interval is still
+live, so the old mount's exit did not mark the view done, and `close()`
+cancels that interval. It runs a view
+whose reads change on every render while the model does not, and an idle
+view, with a 200 ms threshold, and checks neither is remounted. A view
+that wedges on every mount is remounted exactly `limit` times, then
+`remount-gave-up` is written once.
+
+#### The trace file
+
+`src/trace.ts` keeps the last 300 lines of
+`~/.config/herdr-app/data/effect-gpui-trace.log`, each line capped at
+2000 characters. `Gpui.trace(view, kind, detail)` appends a line, and is
+what the instruments above use. herdr's `writeTextFile` only writes when
+the file still matches the text read before (it rejects a stale
+snapshot), and a hot reload can load a new copy of the bundle. The
+first version kept its queue and a `writing` flag per copy and dropped a
+batch whose write failed, so two copies writing at once lost lines, and
+one read or write that never settled left `writing` set and silenced
+that copy for good. Which of the two emptied the file is not known: it
+held 3 lines after three freezes. The
+writer now lives in one registry on `globalThis`
+(`Symbol.for("effect-gpui/trace/v1")`) shared by every copy, retries a
+failed batch twice before dropping it, and when a read or write has not
+settled for 2 s, the next line abandons it and writes the held lines
+first. An abandoned write can still land after that, with the held lines
+in it, so each batch skips the lines the file it just read already holds:
+lines start with a millisecond timestamp, so an equal line is the same
+line. `effect-gpui/test/trace.test.mjs` writes 400 lines and checks the
+last 300 are kept, then holds a read forever, then holds a write past
+2 s and lets it land just before the next line, then rejects one, and
+checks that no line is lost or written twice.
 
 ### Delivery
 

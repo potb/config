@@ -63,6 +63,8 @@ export const readTextFile = async (path, options) => {
 
 export const writeTextFile = async (path, text, expected) => {
   record("writeTextFile", [path, text, expected])
+  const hold = results.get(`write:${path}`)
+  if (hold !== undefined) await hold
   return null
 }
 
