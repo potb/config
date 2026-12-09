@@ -214,16 +214,6 @@ other two needs.
   the age key is in place. The flake reads git-crypt files at evaluation time,
   so an evaluation of a locked checkout fails or reads ciphertext.
 
-## agentmemory
-
-The host sets `services.agentmemory.mode = "client"`, so no server runs on the
-Mac and the agents talk to charon. They find it through
-`~/.config/agentmemory/client.env`, which holds `AGENTMEMORY_URL` and
-`AGENTMEMORY_SECRET` and stays out of the Nix store. Create it by hand after
-joining the tailnet. Without it the activation only prints a warning, and the
-agents talk to `http://127.0.0.1:3111`, where nothing listens. The file's
-format is in [agentmemory.md](agentmemory.md#several-machines).
-
 ## meeting-notes
 
 `hosts/kerberos/modules/meeting-notes.nix` sets `services.meeting-notes.enable`

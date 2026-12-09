@@ -61,11 +61,6 @@
 
     mcpServers =
       {
-        agentmemory = {
-          type = "stdio";
-          command = "${pkgs.agentmemory}/bin/agentmemory";
-          args = ["mcp"];
-        };
         sentry = {
           type = "http";
           url = "https://mcp.sentry.dev/mcp";
@@ -114,11 +109,7 @@
       '';
     };
 
-    claudeSkills = pkgs.runCommand "claude-skills" {} ''
-      cp -r ${withHomeDir "claude-skills-local" ./claude/skills} $out
-      chmod -R u+w $out
-      cp -r ${pkgs.agentmemory}/lib/node_modules/@agentmemory/agentmemory/plugin/skills/. $out/
-    '';
+    claudeSkills = withHomeDir "claude-skills-local" ./claude/skills;
   in {
     home.packages = [
       claudeCode
