@@ -1,8 +1,10 @@
-import { Command, Effect, Gpui, GpuiCommand, Herdr, Schema, Stream, Subscription, UiSchema } from "../lib/effect-gpui.js"
+import { Clock, Command, Effect, Gpui, GpuiCommand, Herdr, Schema, Stream, Subscription, UiSchema } from "../lib/effect-gpui.js"
+import { staleLabel } from "../stale.js"
 
 const HEADER_H = 41
 const ROW_H = 46
 const BOTTOM_PAD = 10
+const STALE_MS = 16 * 60000
 
 const Provider = Schema.Struct({
   id: Schema.String,
@@ -27,12 +29,15 @@ const State = UiSchema.TaggedEnum({
 
 const Message = UiSchema.TaggedEnum({
   Polled: {},
-  Fetched: { spend: Spend },
-  FetchFailed: {}
+  Fetched: { spend: Spend, at: Schema.Number },
+  FetchFailed: { at: Schema.Number },
+  Ticked: { now: Schema.Number }
 })
 
 const Model = Schema.Struct({
   state: State,
+  at: Schema.Number,
+  now: Schema.Number,
   px: Schema.Number
 })
 
@@ -46,13 +51,13 @@ const Fetch = Command.make("Fetch", {}, () =>
     )
     return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Spend))(result.stdout)
   }).pipe(
-    Effect.match({
-      onSuccess: (spend) => Message.Fetched({ spend }),
-      onFailure: () => Message.FetchFailed()
-    })
+    Effect.match({ onSuccess: (spend) => spend, onFailure: () => null }),
+    Effect.flatMap((spend) =>
+      Effect.map(Clock.currentTimeMillis, (at) => (spend ? Message.Fetched({ spend, at }) : Message.FetchFailed({ at })))
+    )
   ))
 
-const initial = Model.make({ state: State.Loading(), px: 0 })
+const initial = Model.make({ state: State.Loading(), at: 0, now: 0, px: 0 })
 
 const resize = (px = 0) => GpuiCommand.run("layout.resize", { id: "ai-spend", px })
 
@@ -72,24 +77,36 @@ const AiSpend = Gpui.component({ name: "AiSpend", model: Model, message: Message
   update: ($, message) => {
     const step = Message.match(message, {
       Polled: () => $.run(Fetch.make({})),
-      Fetched: ({ spend }) =>
+      Fetched: ({ at, spend }) =>
         $.evolve({
-          state: spend.error ? State.Error() : State.Loaded({ providers: spend.providers ?? [] })
+          state: spend.error ? State.Error() : State.Loaded({ providers: spend.providers ?? [] }),
+          at
         }),
-      FetchFailed: () => $.evolve({ state: State.Error() })
+      FetchFailed: ({ at }) => $.evolve({ state: State.Error(), at }),
+      Ticked: ({ now }) => $.evolve({ now })
     })
     const px = heightOf(step.model)
     return px === step.model.px ? step : step.evolve({ px }).run(resize(px))
   },
   subscriptions: () => [
-    Subscription.make("poll", Stream.tick("5 minutes").pipe(Stream.drop(1), Stream.map(() => Message.Polled())))
+    Subscription.make("poll", Stream.tick("5 minutes").pipe(Stream.drop(1), Stream.map(() => Message.Polled()))),
+    Subscription.make(
+      "clock",
+      Stream.tick("1 minute").pipe(
+        Stream.mapEffect(() => Clock.currentTimeMillis),
+        Stream.map((now) => Message.Ticked({ now }))
+      )
+    )
   ],
   view: (h, model) => {
     const muted = Gpui.themed((t) => t.muted)
     const list = providersOf(model)
     const month = list.reduce((a, p) => a + (p.month ?? 0), 0)
     const known = list.some((p) => p.month != null)
-    const summary = model.state._tag === "Loading"
+    const stale = staleLabel(model.at, model.now, STALE_MS)
+    const summary = stale
+      ? stale
+      : model.state._tag === "Loading"
       ? "Loading"
       : model.state._tag === "Error"
       ? "Unavailable"
@@ -101,11 +118,11 @@ const AiSpend = Gpui.component({ name: "AiSpend", model: Model, message: Message
       .children(
         h.row.key("spend-header").px(16).h(HEADER_H).pt(14).pb(5).flex_none().gap(8).items_center().children(
           h.div.flex_1().text_size(12).font_medium().text_color(muted).children("AI spend"),
-          h.div.text_size(12).text_color(muted).children(summary)
+          h.div.text_size(12).text_color(stale ? Gpui.themed((t) => t.ansi3) : muted).children(summary)
         ),
         ...list.map((p) => {
           const detail = p.missing ? `${p.what ?? "key"} missing` : p.error ? p.error : `month ${span(p.month ?? undefined)}`
-          return h.col.key(`sp-${p.id}`).h(ROW_H).mx(8).px(8).gap(3).justify_center().children(
+          const row = h.col.key(`sp-${p.id}`).h(ROW_H).mx(8).px(8).gap(3).justify_center().children(
             h.row.gap(6).items_baseline().children(
               h.div.flex_1().text_size(13)
                 .text_color(p.missing ? muted : Gpui.themed((t) => t.foreground)).children(p.name),
@@ -115,6 +132,7 @@ const AiSpend = Gpui.component({ name: "AiSpend", model: Model, message: Message
             ),
             h.div.text_size(11.5).truncate().text_color(p.error ? Gpui.themed((t) => t.ansi3) : muted).children(detail)
           )
+          return stale ? row.opacity(0.55) : row
         })
       )
   }

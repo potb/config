@@ -171,7 +171,34 @@ what was observed: the mod kept running its old files.
   named from its own title before falling back to the tab's name. Pane
   headers use the shipped `sheet-pane`, and the shipped `tabs` and `pane`
   assets stay with herdr-app. The `ship-side`, `claude-usage` and `ai-spend`
-  views sit under the repo tree. `toast` is the toast, `peek` the bar over
+  views sit under the repo tree. Each of them says "stale" with an age in
+  its header, and fades its rows, when its data is older than it should
+  be: `ship-side` when the scan time in `prs.json` is over 10 minutes old,
+  `claude-usage` and `ai-spend` when their last scan or fetch, failed or
+  not, came back over 16 minutes ago (three missed 5-minute polls). The
+  age counts from when the view got the result, so it also shows a view
+  that stopped running its Commands while its clock still ticks
+  (`stale.js` holds the label). `tools/scan-usage.py` reuses its cached
+  answer for 4 minutes, and `tools/scan-ship.py` its rulesets for a day,
+  each only when the cache time is not in the future:
+  after the system clock steps back (NTP correcting a fast clock on
+  resume), a cache written before the step would otherwise count as fresh
+  until the clock caught up, and the view would show old numbers with no
+  stale label. For the same reason the helpers of `stale.js` measure the
+  distance between the two times, not the age: `due`, which `ship-side`
+  uses to schedule its scans, and `isStale` and `staleLabel` count a time
+  further in the future than the limit as due or stale, where comparing
+  the age alone stopped the scans and hid the label until the clock passed
+  the old time again. A stale time in the future gets the label without
+  an age, since its age is unknown. `claude-usage` shows every Claude
+  account on the machine: the default one (`~/.claude.json`) and each
+  `~/.claude-*` folder holding a `.claude.json`, which `scan-usage.py` asks
+  in parallel with `CLAUDE_CONFIG_DIR` set to that folder. Each account is
+  named by its e-mail address, read at run time so no
+  address lands in the repo, and keeps its own cache in
+  `data/usage/usage-<folder>.json`. A limit takes one line (label, bar,
+  percent, time to reset) to keep the block short with three accounts.
+  `toast` is the toast, `peek` the bar over
   a peeked sub-agent or terminal address, `menu` the terminal right-click
   menu and `new-menu` the new tab and space picker.
 - State that herdr-app writes (`data/`, `shared.json` apart from its `layout`

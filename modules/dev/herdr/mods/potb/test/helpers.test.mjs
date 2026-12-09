@@ -3,6 +3,14 @@ import "effect-gpui-test"
 import { breakpoints, inkOn, lightsPadding, mix } from "../sheet-tabs/layout.js"
 import { assignColors, colorsCollectable, findNode } from "../sheet-side/common.js"
 import { findNode as findSidebarNode, inheritedWidth, nodeHidden as sidebarHidden } from "../sheet-tabs/sidebar.js"
+import { ageOf, staleLabel } from "../stale.js"
+
+const minute = 60000
+assert.equal(staleLabel(0, 100 * minute, 16 * minute), null, "a panel with no result yet is loading, not stale")
+assert.equal(staleLabel(10 * minute, 26 * minute, 16 * minute), null, "a result as old as the limit is not stale")
+assert.equal(staleLabel(10 * minute, 27 * minute, 16 * minute), "stale 17m")
+assert.equal(staleLabel(10 * minute, 85 * minute, 16 * minute), "stale 1h")
+assert.equal(ageOf(3 * 24 * 60 * minute), "3d")
 
 assert.equal(inkOn("#ffffff"), "#000000")
 assert.equal(inkOn("#000000"), "#ffffff")
