@@ -72,20 +72,28 @@
         ]
         ++ lib.optional pkgs.stdenv.hostPlatform.isLinux "ohmyzsh/ohmyzsh path:plugins/ssh-agent";
 
-      initContent = lib.mkBefore ''
-        # Reuse the completion dump for 20 hours instead of auditing and
-        # rewriting it on every shell startup.
-        zstyle ':plugin:ez-compinit' 'use-cache' yes
+      initContent = lib.mkMerge [
+        (lib.mkOrder 2000 ''
+          typeset -U path
+          nix_path_pattern="(/nix/*|/run/wrappers/*|/run/current-system/*|/etc/profiles/per-user/*|$HOME/.nix-profile/*|$HOME/.local/state/nix/*)"
+          path=(''${(M)path:#''${~nix_path_pattern}} ''${path:#''${~nix_path_pattern}})
+          unset nix_path_pattern
+        '')
+        (lib.mkBefore ''
+          # Reuse the completion dump for 20 hours instead of auditing and
+          # rewriting it on every shell startup.
+          zstyle ':plugin:ez-compinit' 'use-cache' yes
 
-        zstyle ':omz:plugins:eza' 'dirs-first' yes
-        zstyle ':omz:plugins:eza' 'git-status' yes
-        zstyle ':omz:plugins:eza' 'header' yes
-        zstyle ':omz:plugins:eza' 'icons' yes
+          zstyle ':omz:plugins:eza' 'dirs-first' yes
+          zstyle ':omz:plugins:eza' 'git-status' yes
+          zstyle ':omz:plugins:eza' 'header' yes
+          zstyle ':omz:plugins:eza' 'icons' yes
 
-        export MAGIC_ENTER_OTHER_COMMAND='ls -lah .'
+          export MAGIC_ENTER_OTHER_COMMAND='ls -lah .'
 
-        eval "$(${pkgs.fnm}/bin/fnm env --use-on-cd --version-file-strategy=recursive --corepack-enabled --resolve-engines)"
-      '';
+          eval "$(${pkgs.fnm}/bin/fnm env --use-on-cd --version-file-strategy=recursive --corepack-enabled --resolve-engines)"
+        '')
+      ];
 
       shellAliases = {
         cd = "z";
