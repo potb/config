@@ -12,7 +12,7 @@
     privateData = true;
     slack = {
       enable = true;
-      postTo = "dm";
+      postTo = "channel";
     };
   };
 }
