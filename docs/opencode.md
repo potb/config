@@ -82,6 +82,14 @@ discovers that directory on its own.
 The desktop MCP server comes from `computer-use-linux` on Linux and from
 `mac-mcp-server` through `npx` on macOS, matching the Claude module.
 
+On Linux the `a11y-enable` user service sets `org.a11y.Status IsEnabled` on
+the accessibility bus when the graphical session starts. GTK apps register on
+the bus regardless, but Chromium, Electron and Qt apps only expose their
+accessibility tree when that flag is on, and nothing else in a Hyprland
+session sets it: the `toolkit-accessibility` dconf key alone leaves it false.
+Apps read the flag at launch, so an app started before the service ran stays
+invisible until it restarts.
+
 ## Model catalog
 
 The module curates the model selector to five entries through a generated
