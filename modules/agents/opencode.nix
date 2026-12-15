@@ -127,6 +127,8 @@
         }
       ];
       mcp.servers = mcpServers;
+      plugins = ["opencode-mobile-notifications"];
+      experimental.artifacts = true;
     };
 
     settingsFile = pkgs.writeText "opencode-settings.json" (builtins.toJSON settings);

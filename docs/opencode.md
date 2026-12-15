@@ -28,6 +28,7 @@ Nix owns these keys:
 - `permissions`
 - `mcp.servers.sentry`
 - `mcp.servers.desktop`
+- `experimental.artifacts`
 
 `~/.config/opencode/cli.json` stays a regular file. The module merges
 `modules/agents/opencode/cli.json` into it during the `opencodeCliSettings`
@@ -151,6 +152,38 @@ heredoc, `tee`, or an inline interpreter script) is allowed too. The guard
 scans the lines it added: `git diff HEAD` for a tracked file, the whole file
 for an untracked one. When it cannot tell which files the command wrote, it
 asks the agent to check `git diff` itself.
+
+## iOS notifications
+
+`plugins` lists the npm package `opencode-mobile-notifications`, which provides
+the `opencode-notify-callback` plugin that pushes session alerts to the
+OpenCode iOS app. OpenCode installs the package from npm into
+`~/.cache/opencode/npm` the first time it loads the config, and reloads the
+config without a server restart. `opencode api get /api/plugin` shows whether
+the plugin is active.
+
+## Artifacts
+
+`experimental.artifacts = true` gives agents the `artifact_create`,
+`artifact_read`, `artifact_update` and `artifact_delete` tools. The built-in
+`local` provider stores the files on the machine and serves each artifact at
+`/api/experimental/artifacts/<id>/view/`, behind the server password.
+
+The point is reading results on the phone. The official mobile apps do not
+open artifact links yet (iOS treats them as file paths), so the page is read in
+the phone's browser instead:
+
+1. `tailscale serve` proxies the machine's tailnet HTTPS name to the local
+   OpenCode server port, so the server itself keeps listening on localhost.
+   It was set by hand (`tailscale serve --bg 49374`) and persists in the
+   tailscaled state, not in this repo.
+2. `opencode pair --url https://<tailnet name>` prints a one-time link. Opened
+   in the phone's browser, it sets a session cookie that lasts 400 days.
+3. Artifact links under that HTTPS name then open directly in the browser.
+
+The shared instructions ask agents to publish long or rendered answers as
+mobile-first HTML and to reply with the full link, built from
+`tailscale serve status`.
 
 ## Agents
 
