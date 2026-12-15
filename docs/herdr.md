@@ -190,7 +190,15 @@ what was observed: the mod kept running its old files.
   further in the future than the limit as due or stale, where comparing
   the age alone stopped the scans and hid the label until the clock passed
   the old time again. A stale time in the future gets the label without
-  an age, since its age is unknown. `toast` is the toast, `peek` the bar over
+  an age, since its age is unknown. `claude-usage` shows every Claude
+  account on the machine: the default one (`~/.claude.json`) and each
+  `~/.claude-*` folder holding a `.claude.json`, which `scan-usage.py` asks
+  in parallel with `CLAUDE_CONFIG_DIR` set to that folder. Each account is
+  named by its e-mail address, read at run time so no
+  address lands in the repo, and keeps its own cache in
+  `data/usage/usage-<folder>.json`. A limit takes one line (label, bar,
+  percent, time to reset) to keep the block short with three accounts.
+  `toast` is the toast, `peek` the bar over
   a peeked sub-agent or terminal address, `menu` the terminal right-click
   menu and `new-menu` the new tab and space picker.
 - State that herdr-app writes (`data/`, `shared.json` apart from its `layout`
