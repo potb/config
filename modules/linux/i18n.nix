@@ -1,7 +1,6 @@
 {...}: {
   nixos = {
     time.timeZone = "Europe/Paris";
-    time.hardwareClockInLocalTime = true;
 
     location = {
       provider = "manual";
