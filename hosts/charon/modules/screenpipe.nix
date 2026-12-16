@@ -1,4 +1,12 @@
-{pkgs, ...}: {
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}: let
+  meetingNotes = config.services.meeting-notes;
+  gpuOcr = meetingNotes.enable && meetingNotes.ocrEngine == "rapidocr-gpu";
+in {
   home-manager.users.potb = {
     home.packages = [pkgs.screenpipe];
 
@@ -10,7 +18,9 @@
       };
       Service = {
         ExecStart = "${pkgs.screenpipe}/bin/screenpipe record --port 3030 --disable-telemetry --disable-audio --language french --language english";
-        Environment = ["SCREENPIPE_WAYLAND_CAPTURE=grim" "OW_LANG=eng+fra"];
+        Environment =
+          ["SCREENPIPE_WAYLAND_CAPTURE=grim" "OW_LANG=eng+fra"]
+          ++ lib.optional gpuOcr "OW_GPU_SOCKET=%t/meeting-notes/ocr.sock";
         Restart = "always";
         RestartSec = 10;
       };

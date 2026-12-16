@@ -1,0 +1,19 @@
+--- a/onnxruntime/core/providers/migraphx/migraphx_execution_provider.cc	2026-12-16 16:02:45.757424804 +0100
++++ b/onnxruntime/core/providers/migraphx/migraphx_execution_provider.cc	2026-12-16 16:02:50.846057619 +0100
+@@ -1284,7 +1284,7 @@
+ template <typename T>
+ std::string make_hash(T v) {
+   std::array<std::uint32_t, 4> temp{};
+-  MurmurHash3::x86_128(v.data(), gsl::narrow_cast<int32_t>(v.size()), temp[0], temp.data());
++  MurmurHash3::x86_128(v.data(), gsl::narrow_cast<int32_t>(v.size() * sizeof(*v.data())), temp[0], temp.data());
+   return to_hex(temp[0] | static_cast<uint64_t>(temp[1]) << 32);
+ }
+ 
+@@ -1444,6 +1444,7 @@
+           std::vector<std::size_t> ort_lens(tensor_shape.begin(), tensor_shape.end());
+           cmp_options.set_input_parameter_shape(name, ort_lens);
+           input_shape_match = false;
++          input_shapes.insert(input_shapes.end(), tensor_shape.begin(), tensor_shape.end());
+         }
+       } else {
+         LOGS_DEFAULT(VERBOSE) << "Assigning inputs, and parameters from compiled model";

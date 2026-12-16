@@ -91,6 +91,8 @@
     settingsFile = pkgs.writeText "claude-settings.json" (builtins.toJSON settings);
     mcpFile = pkgs.writeText "claude-mcp.json" (builtins.toJSON mcpServers);
 
+    claudeSkills = withHomeDir "claude-skills-local" ./claude/skills;
+
     gatewayKeyExport = ''
       key_file="$HOME/.config/herdr-app/data/ai-spend/vercel.key"
       if [ -z "''${AI_GATEWAY_API_KEY:-}" ] && [ -r "$key_file" ]; then
@@ -108,8 +110,6 @@
         wrapProgram $out/bin/claude --run ${lib.escapeShellArg gatewayKeyExport} ${agentEnvFlags}
       '';
     };
-
-    claudeSkills = withHomeDir "claude-skills-local" ./claude/skills;
   in {
     home.packages = [
       claudeCode

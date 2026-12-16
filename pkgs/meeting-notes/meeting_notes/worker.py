@@ -64,8 +64,19 @@ def _default_ocr(cfg, path):
     return fetch.ocr_image(cfg, path)
 
 
+def _default_diarizer(cfg, mid, start, floor):
+    from . import diarize, diarize_live
+
+    if not cfg.live or not diarize.available(cfg):
+        return None
+    return diarize_live.Live(cfg, mid, start, floor)
+
+
 class Worker:
-    def __init__(self, cfg, clock=utcnow, capturer=None, ocr=_default_ocr, run=asr_module.default_run, asr=asr_module):
+    def __init__(
+        self, cfg, clock=utcnow, capturer=None, ocr=_default_ocr, run=asr_module.default_run, asr=asr_module,
+        diarizer=_default_diarizer,
+    ):
         self.cfg = cfg
         self.clock = clock
         if capturer is None:
@@ -76,6 +87,7 @@ class Worker:
         self.ocr = ocr
         self.run = run
         self.asr = asr
+        self.make_diarizer = diarizer
         self.mid = None
         self.last = None
         self._forget()
@@ -88,9 +100,11 @@ class Worker:
         self.previous = None
         self.gate = None
         self.gate_version = None
+        self.diarizer = None
 
     def sync(self, now):
-        meeting = state.active_meeting(state.load(self.cfg.state_path))
+        st = state.load(self.cfg.state_path)
+        meeting = state.active_meeting(st)
         mid = meeting["id"] if meeting else None
         if mid == self.mid:
             return meeting
@@ -101,6 +115,7 @@ class Worker:
         self._forget()
         if meeting is not None:
             self.gate = screen.open_gate(self.cfg, mid)
+            self.diarizer = self.make_diarizer(self.cfg, mid, _parse(meeting["start"]), state.previous_end(st, mid))
             self.capturer.follow(mid, meeting.get("app"), window_of(meeting))
             LOG.info("following meeting %s", mid)
         return meeting
@@ -193,7 +208,28 @@ class Worker:
             return "ocr", capture.name, lambda: self._ocr(mid, moment, capture)
         if ready:
             return self._asr_job(mid, *ready[0])
-        return None
+        return self._diarize_job(now)
+
+    def _diarize_job(self, now):
+        if self.diarizer is None:
+            return None
+        try:
+            found = self.diarizer.next_chunk(now)
+        except Exception:
+            LOG.exception("live diarization stopped for meeting %s, the fetch diarizes it in full", self.mid)
+            self.diarizer = None
+            return None
+        if found is None:
+            return None
+        t0, path = found
+        return "diarize", path.name, lambda: self._diarize(t0, path)
+
+    def _diarize(self, t0, path):
+        try:
+            self.diarizer.step(t0, path)
+        except Exception:
+            LOG.exception("live diarization stopped at %s, the fetch diarizes the rest", path.name)
+            self.diarizer = None
 
     def _asr_job(self, mid, t0, side, path, text):
         return "asr", path.name, lambda: self._transcribe(mid, path, side, text)

@@ -68,6 +68,21 @@ arguments. Calls that are not a `stdout ... tsv` OCR request, such as
 The wrapper lowers its own priority to nice 10 so OCR bursts do not compete
 with foreground work.
 
+### On the GPU
+
+When `services.meeting-notes.ocrEngine` is `rapidocr-gpu`, charon's screenpipe
+service sets `OW_GPU_SOCKET=%t/meeting-notes/ocr.sock`, the socket of the
+`meeting-notes-ocr` server (see
+[meeting-notes](meeting-notes.md#the-gpu-ocr-server)). The wrapper then sends
+the frame path there first and turns the answer into the same TSV: one block,
+paragraph and line per detected text line, and one word row per word, the
+line box split between its words in proportion to their length, with the
+line score as confidence. Nothing runs on the CPU but the request. When the
+socket is missing, the server is still compiling its shapes, or it does not
+answer within `OW_GPU_TIMEOUT` seconds (30), the wrapper logs
+`ocrwrap: gpu unavailable` or `ocrwrap: gpu refused` and runs the tesseract
+pipeline above.
+
 ### Measured on charon (i9-14900K)
 
 Recall is the share of visible words found, scored against a hand-transcribed

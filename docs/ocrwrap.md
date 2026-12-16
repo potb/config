@@ -34,6 +34,11 @@ The same happens when the pipeline fails, after a line on stderr starting with
 
 `-l` picks the language of the call. `OW_LANG`, when set, wins over it.
 
+With `OW_GPU_SOCKET` set, a TSV call first asks the GPU OCR server of
+meeting-notes on that socket and prints its lines as TSV; the tesseract
+pipeline only runs when the server is missing, compiling or too slow. See
+[screenpipe](screenpipe.md#on-the-gpu).
+
 ## Variables
 
 | Variable          | Default   | Meaning                                                            |
@@ -57,6 +62,8 @@ The same happens when the pipeline fails, after a line on stderr starting with
 | `OW_RULE`         | `200`     | length of a horizontal rule to erase, 0 disables                   |
 | `OW_EXTRA`        |           | extra tesseract arguments, split on spaces                         |
 | `OW_PROFILE`      |           | when set, prints stage timings on stderr                           |
+| `OW_GPU_SOCKET`   |           | GPU OCR server socket to try before tesseract                      |
+| `OW_GPU_TIMEOUT`  | `30`      | seconds to wait for the GPU OCR server                             |
 
 ## Smoke test
 
