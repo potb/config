@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
+import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -379,11 +381,66 @@ def run(real, image):
     return merge_tsv(w, h, boxes, outs, scales)
 
 
+TSV_HEADER = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
+
+
+def word_boxes(left, width, words):
+    total = sum(len(w) for w in words) + len(words) - 1
+    x, out = float(left), []
+    for word in words:
+        span = width * len(word) / total if total else width
+        out.append((round(x), max(1, round(span))))
+        x += span + (width / total if total else 0)
+    return out
+
+
+def lines_tsv(w, h, lines):
+    rows = [TSV_HEADER, f"1\t1\t0\t0\t0\t0\t0\t0\t{w}\t{h}\t-1\t"]
+    for block, line in enumerate(lines, 1):
+        xs = [p[0] for p in line["box"]]
+        ys = [p[1] for p in line["box"]]
+        left, top = max(0, min(xs)), max(0, min(ys))
+        width, height = max(1, max(xs) - left), max(1, max(ys) - top)
+        geometry = f"{left}\t{top}\t{width}\t{height}"
+        rows.append(f"2\t1\t{block}\t0\t0\t0\t{geometry}\t-1\t")
+        rows.append(f"3\t1\t{block}\t1\t0\t0\t{geometry}\t-1\t")
+        rows.append(f"4\t1\t{block}\t1\t1\t0\t{geometry}\t-1\t")
+        words = line["text"].split()
+        conf = round(100 * float(line.get("score", 0)), 2)
+        for n, (word, (x, span)) in enumerate(zip(words, word_boxes(left, width, words)), 1):
+            rows.append(f"5\t1\t{block}\t1\t1\t{n}\t{x}\t{top}\t{span}\t{height}\t{conf}\t{word}")
+    return "\n".join(rows) + "\n"
+
+
+def gpu_tsv(socket_path, image):
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(float(os.environ.get("OW_GPU_TIMEOUT", "30")))
+            client.connect(socket_path)
+            with client.makefile("rwb") as stream:
+                stream.write((json.dumps({"path": image, "lines": True}) + "\n").encode())
+                stream.flush()
+                answer = json.loads(stream.readline() or b"{}")
+    except (OSError, ValueError) as e:
+        print(f"ocrwrap: gpu unavailable ({e})", file=sys.stderr)
+        return None
+    if "lines" not in answer:
+        print(f"ocrwrap: gpu refused ({answer.get('error')})", file=sys.stderr)
+        return None
+    return lines_tsv(answer["width"], answer["height"], answer["lines"])
+
+
 def main():
     real = real_tesseract()
     argv = sys.argv[1:]
     if len(argv) < 2 or argv[0].startswith("-") or argv[1] != "stdout" or "tsv" not in argv:
         passthrough(real)
+    socket_path = os.environ.get("OW_GPU_SOCKET")
+    if socket_path:
+        out = gpu_tsv(socket_path, os.path.abspath(argv[0]))
+        if out is not None:
+            sys.stdout.write(out)
+            return
     if not CFG["lang"]:
         CFG["lang"] = argv[argv.index("-l") + 1] if "-l" in argv[:-1] else "eng"
     if CFG["nice"]:

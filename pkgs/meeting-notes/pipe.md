@@ -117,20 +117,46 @@ it exists.
   you pass `--sensitive "<reason>"` to `finish`, which records it and keeps the meeting
   out of any shared Slack channel.
 
-## 4. Corrected transcript: write and save
+## 4. Corrected transcript: parts rewritten in parallel, then joined
 Write the corrected transcript **first**, and write the notes from it, never from the raw
 `transcript.txt`: notes drafted from the raw file have mixed up speakers, figures and
-what a number measured. Save as
-`<folder>/transcript.md`:
-```
-# <Title> - Transcript
-_<app> | <date> <start HH:MM>-<end HH:MM> | Participants : Peïo, ..._
+what a number measured. To save time, `meeting-notes-transcript` subagents rewrite it in
+parts at the same time, and `meeting-notes transcript` joins the parts into
+`<folder>/transcript.md`. You never write `transcript.md` yourself.
+1. Decide the speakers first, as step 2 says: one name per `S<n>` label, a name for
+   plain `others`, `<Name> (?)` for a `?` label, the owner for `me`.
+2. Cut `transcript.txt` into parts by line number, as the read tool prints them: one
+   part under 150 lines, otherwise parts of about 120 lines, at most 6, each cut between
+   two lines of different speakers.
+3. Launch all the subagents at once, one per part, numbered from 1 in time order. Give
+   each the meeting id, its first and last line, its file
+   `<folder>/transcript-part-<n>.md`, the speaker names (label: name), and a brief of the
+   whole meeting, since a subagent reads only its own lines: the subjects in order and
+   where each one is discussed, the people, companies, products and places named, what
+   each recurring figure measures and in which unit, and every form you saw misheard
+   with its right spelling. Then wait for every report. With a single part, write it
+   yourself under the part rules below instead.
+4. Run
+   `meeting-notes transcript --id <id> --title "<Title>" --parts <folder> --footer "<kinds of corrections>"`,
+   the footer merging the reports (glossary fixes, split words, `[…]`/`(?)` meaning). It
+   writes `<folder>/transcript.md` with its header and participants, or refuses, lists
+   every problem (a missing part, a line that is not a turn, a turn credited to `S1`,
+   `others` or `me`) and writes nothing: fix the part, or launch its subagent again,
+   and run it again.
+5. Read `<folder>/transcript.md` from its first line to its last, in several reads when
+   it is long, before step 5: the notes come from it. Never edit `transcript.md`: any
+   later fix, a refusal of `finish` included, goes to the part file, followed by the
+   same command.
 
+Part rules. Read the brief you were given, `work/<id>/context.md` when it exists, and
+the 20 lines before and after your range for the context, but write only the lines of
+your range. A part holds only the turns of its lines, no header:
+```
 **[HH:MM] Peïo :** …
 
 **[HH:MM] <other person> :** …
 ```
-The whole meeting, corrected, not a summary:
+Every line of the range, corrected, never a summary:
 - rejoin split words;
 - fix clear speech-to-text errors and glossary terms; drop stray fragments that are
   obviously recognition noise (e.g. a lone "buzz" inside "le buzz dashboard" when the speaker
@@ -138,9 +164,9 @@ The whole meeting, corrected, not a summary:
 - apart from noise, never add, drop or rephrase content. Mark an inaudible gap
   `[…]`, an uncertain reconstruction `(?)`;
 - keep the original language of every line, do not translate;
+- use the speaker names given: never reassign `me`, never write `S1`, `others` or
+  `others:…`;
 - merge consecutive lines from the same speaker; keep `[HH:MM]` timestamps.
-End with one italic line listing the kinds of corrections made (glossary fixes, split
-words, `[…]`/`(?)` meaning).
 
 ## 5. Notes: write from the corrected transcript, verify, save
 In the meeting's dominant language (French headings for a French meeting; English
@@ -240,7 +266,8 @@ If `finish` refuses because the me/others lock of the two tracks does not hold (
 `[11:43] '...' est sur le micro (me) mais attribué à <Name>` or
 `[12:24] '...' est sur le son des autres (others) mais attribué à <owner>`: a `me` line
 credited to someone else, or a line of the other participants credited to the owner. Fix
-their attribution in `transcript.md` and `notes.md`, save the files again and run the
+their attribution in the part files (then rebuild `transcript.md` with
+`meeting-notes transcript`) and in `notes.md`, save the files again and run the
 same command once more. A line starting with `avertissement` (a confirmed voice print
 given another name) does not block: check it, and keep the print's name unless a strong
 cue says otherwise. Never look for a way around the refusal: only the owner can force a

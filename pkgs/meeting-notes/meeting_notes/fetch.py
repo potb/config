@@ -7,7 +7,7 @@ from itertools import groupby
 
 from . import asr as asr_module
 from . import diarize as diarize_module
-from . import filters, prompts, state
+from . import filters, ocr_gpu, prompts, state
 from . import screen as screen_module
 
 LOG = logging.getLogger(__name__)
@@ -130,7 +130,7 @@ def bounded(text, limit=None):
 
 
 def ocr_argv(cfg, path):
-    if cfg.ocr_engine == "rapidocr":
+    if cfg.ocr_engine in ("rapidocr", "rapidocr-gpu"):
         return [cfg.rapidocr_python, "-c", RAPIDOCR_SCRIPT, str(path), str(cfg.ocr_threads)]
     return [cfg.tesseract, str(path), "stdout", "-l", cfg.ocr_languages]
 
@@ -142,7 +142,9 @@ def ocr_env(cfg):
     return env
 
 
-def ocr_image(cfg, path):
+def ocr_image(cfg, path, gpu=None):
+    if cfg.ocr_engine == "rapidocr-gpu":
+        return (gpu or ocr_gpu.client)(cfg).read(path)
     try:
         result = subprocess.run(
             ["nice", "-n", "10", *ocr_argv(cfg, path)],

@@ -31,6 +31,13 @@ def _parser():
     status = sub.add_parser("status", help="show the active meeting and the last runs")
     status.add_argument("--json", action="store_true")
     sub.add_parser("pending", help="print the fetched meetings waiting for notes as JSON")
+    context_wait = sub.add_parser("context-wait", help="wait for the context brief of a meeting and print its state")
+    context_wait.add_argument("--id", required=True)
+    transcript = sub.add_parser("transcript", help="join the rewritten transcript parts of a meeting into transcript.md")
+    transcript.add_argument("--id", required=True)
+    transcript.add_argument("--title", required=True)
+    transcript.add_argument("--parts", required=True, help="the meeting folder holding transcript-part-<n>.md")
+    transcript.add_argument("--footer", default="", help="the kinds of corrections made, written as the last line")
     fetch = sub.add_parser("fetch", help="transcribe one meeting into work/<id>")
     fetch.add_argument("id")
     diarize = sub.add_parser("diarize", help="split the others track of one meeting into speakers")
@@ -158,6 +165,41 @@ def cmd_pending(cfg, args, which):
 
     items = watch.list_ready(cfg, datetime.now(timezone.utc))
     print(json.dumps(items, indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_context_wait(cfg, args, which):
+    from . import context
+
+    print(context.wait(cfg, args.id))
+    return 0
+
+
+def cmd_transcript(cfg, args, which):
+    from . import finish, parts
+
+    try:
+        folder = finish.allowed_path(cfg, args.parts)
+    except SystemExit as error:
+        print(error.code, file=sys.stderr)
+        return 1
+    if not folder.is_dir():
+        print(f"{args.id}: {folder} is not a folder", file=sys.stderr)
+        return 1
+    try:
+        meta = json.loads((cfg.meeting_dir(args.id) / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        meta = {}
+    try:
+        text, count, turns = parts.build(folder, meta, cfg.owner, args.title, args.footer)
+    except parts.PartsError as error:
+        print(f"{args.id}: transcript parts refused, nothing written:", file=sys.stderr)
+        for problem in error.problems:
+            print(f"- {problem}", file=sys.stderr)
+        return 1
+    target = folder / parts.TRANSCRIPT_MD
+    target.write_text(text, encoding="utf-8")
+    print(f"{args.id}: wrote {target} from {count} parts, {turns} turns")
     return 0
 
 
@@ -448,6 +490,8 @@ COMMANDS = {
     "stop": cmd_stop,
     "status": cmd_status,
     "pending": cmd_pending,
+    "transcript": cmd_transcript,
+    "context-wait": cmd_context_wait,
     "fetch": cmd_fetch,
     "diarize": cmd_diarize,
     "voices": cmd_voices,

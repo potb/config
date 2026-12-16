@@ -48,7 +48,7 @@ def _roots(cfg):
     return [Path(cfg.data_dir) / "meetings", Path(cfg.meetings_dir)]
 
 
-def _allowed(cfg, path):
+def allowed_path(cfg, path):
     resolved = Path(path).resolve()
     for root in _roots(cfg):
         try:
@@ -62,7 +62,7 @@ def _allowed(cfg, path):
 def _check_paths(cfg, args):
     for path in (args.notes, args.transcript):
         if path:
-            _allowed(cfg, path)
+            allowed_path(cfg, path)
 
 
 def _sensitive(args, info):
@@ -75,7 +75,7 @@ def _copy_transcript(cfg, args, info):
     source = Path(args.transcript)
     if not info.get("dir"):
         return source
-    target = _allowed(cfg, info["dir"]) / source.name
+    target = allowed_path(cfg, info["dir"]) / source.name
     if source.is_file() and source.resolve() != target.resolve():
         shutil.copy2(source, target)
     return target

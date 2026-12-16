@@ -1,10 +1,13 @@
 import logging
+import time
 from string import Template
 
 LOG = logging.getLogger(__name__)
 
 AGENT = "meeting-notes-context"
 TIMEOUT = 900
+WAIT_SECONDS = 100
+WAIT_STEP = 2
 FILE = "context.md"
 FAILED = "context.failed"
 RUNNING = "context.running"
@@ -65,6 +68,18 @@ def interrupted(cfg, mid):
 def discard(cfg, mid):
     path(cfg, mid).unlink(missing_ok=True)
     finish(cfg, mid)
+
+
+def wait(cfg, mid, timeout=WAIT_SECONDS, clock=time.monotonic, sleep=time.sleep):
+    deadline = clock() + timeout
+    while True:
+        if failed(cfg, mid):
+            return "failed"
+        if not interrupted(cfg, mid):
+            return "ready" if exists(cfg, mid) else "missing"
+        if clock() >= deadline:
+            return "running"
+        sleep(WAIT_STEP)
 
 
 def render(cfg, mid):

@@ -1,4 +1,9 @@
-{inputs, ...}: final: _prev: {
+{inputs, ...}: final: _prev: let
+  rocmPkgs = import inputs.nixpkgs-rocm {
+    localSystem = final.stdenv.hostPlatform.system;
+    config = {inherit (final.config) allowUnfree;};
+  };
+in {
   qwertyFr = final.callPackage ../pkgs/qwerty-fr/package.nix {
     src = inputs.qwerty-fr;
   };
@@ -17,15 +22,17 @@
   };
   meeting-notes = final.callPackage ../pkgs/meeting-notes/package.nix {};
   ocrwrap = final.callPackage ../pkgs/ocrwrap/package.nix {};
+  rapidocr-rocm = rocmPkgs.callPackage ../pkgs/rapidocr-rocm/package.nix {};
+  inherit (rocmPkgs) ollama-rocm;
   whisper-models = final.callPackage ../pkgs/whisper-models/models.nix {};
   meeting-notes-models = final.whisper-models;
   rakazo = final.callPackage ../pkgs/rakazo/package.nix {};
   screenpipe-url = final.callPackage ../pkgs/screenpipe-url/package.nix {};
+  inherit (inputs.llm-agents.packages.${final.stdenv.hostPlatform.system}) herdr-core;
   tsdown = final.callPackage ../pkgs/tsdown/package.nix {};
   effect-gpui = final.callPackage ../pkgs/effect-gpui/package.nix {
     effect = inputs.effect;
   };
-  inherit (inputs.llm-agents.packages.${final.stdenv.hostPlatform.system}) herdr-core;
   herdr-app = final.callPackage ../pkgs/herdr-app/package.nix {
     inherit (inputs.llm-agents.packages.${final.stdenv.hostPlatform.system}) herdr-app;
   };
