@@ -86,7 +86,7 @@
         default = ["eng" "fra"];
       };
       ocrEngine = lib.mkOption {
-        type = lib.types.enum ["tesseract" "rapidocr"];
+        type = lib.types.enum ["tesseract" "rapidocr" "rapidocr-gpu"];
         default = "tesseract";
       };
       ocrThreads = lib.mkOption {
@@ -211,6 +211,8 @@ in {
     cfg = osConfig.services.meeting-notes;
     gate = cfg.ocrGateSettings;
     workerMode = cfg.enable && pkgs.stdenv.hostPlatform.isLinux && cfg.liveMode == "worker";
+    gpuOcr = cfg.enable && pkgs.stdenv.hostPlatform.isLinux && cfg.ocrEngine == "rapidocr-gpu";
+    ocrServer = "${pkgs.meeting-notes}/${pkgs.python3.sitePackages}/meeting_notes/ocr_server.py";
     homeDir = config.home.homeDirectory;
     dataDir = "${homeDir}/.local/share/meeting-notes";
     profileBin = "/etc/profiles/per-user/${config.home.username}/bin";
@@ -510,6 +512,24 @@ in {
         KillMode = "mixed";
         KillSignal = "SIGTERM";
         TimeoutStopSec = 30;
+      };
+      Install.WantedBy = ["graphical-session.target"];
+    };
+
+    linux.systemd.user.services.meeting-notes-ocr = lib.mkIf gpuOcr {
+      Unit = {
+        Description = "GPU OCR server of meeting-notes and screenpipe";
+        After = ["graphical-session.target"];
+        PartOf = ["graphical-session.target"];
+      };
+      Service = {
+        ExecStart = "${pkgs.rapidocr-rocm}/bin/python3 -u -I ${ocrServer} serve %t/meeting-notes/ocr.sock ${homeDir}/.cache/meeting-notes/migraphx ${toString cfg.ocrThreads}";
+        RuntimeDirectory = "meeting-notes";
+        RuntimeDirectoryPreserve = "yes";
+        CPUWeight = "idle";
+        Nice = 19;
+        Restart = "always";
+        RestartSec = 30;
       };
       Install.WantedBy = ["graphical-session.target"];
     };

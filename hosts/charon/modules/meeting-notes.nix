@@ -5,7 +5,7 @@
     model = "large-v3";
     live = true;
     liveMode = "worker";
-    ocrEngine = "rapidocr";
+    ocrEngine = "rapidocr-gpu";
     ocrGate = "on";
     captureSeconds = 1;
     retentionDays = null;

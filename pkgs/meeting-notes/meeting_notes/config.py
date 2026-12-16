@@ -11,7 +11,7 @@ BACKENDS = ("native", "screenpipe")
 SLACK_DESTINATIONS = ("dm", "channel")
 NEVER = "never"
 CAPTURE_FORMATS = ("webp", "png")
-OCR_ENGINES = ("tesseract", "rapidocr")
+OCR_ENGINES = ("tesseract", "rapidocr", "rapidocr-gpu")
 LIVE_MODES = ("thread", "worker")
 WHISPER_DEVICES = ("vulkan", "cpu")
 SIDELOCK_MODES = ("block", "warn")
@@ -153,6 +153,11 @@ def _path(environ, name, default):
     return Path(raw) if raw else default
 
 
+def _runtime_dir(environ):
+    raw = environ.get("XDG_RUNTIME_DIR")
+    return Path(raw) if raw else Path(f"/run/user/{os.getuid()}")
+
+
 def _share(environ, name, default):
     value = _float(environ, name, default)
     if not 0 <= value <= 1:
@@ -219,6 +224,7 @@ class Config:
     cwebp: str = "cwebp"
     ocr_engine: str = "tesseract"
     rapidocr_python: str = "python3"
+    ocr_socket: Path | None = None
     ocr_threads: int = 4
     screen_terms: bool = False
     live_mode: str = "thread"
@@ -303,6 +309,7 @@ class Config:
             cwebp=_str(environ, "MEETING_NOTES_CWEBP", "cwebp"),
             ocr_engine=_choice(environ, "MEETING_NOTES_OCR_ENGINE", "tesseract", OCR_ENGINES),
             rapidocr_python=_str(environ, "MEETING_NOTES_RAPIDOCR_PYTHON", "python3"),
+            ocr_socket=_path(environ, "MEETING_NOTES_OCR_SOCKET", _runtime_dir(environ) / "meeting-notes/ocr.sock"),
             ocr_threads=_positive(environ, "MEETING_NOTES_OCR_THREADS", 4),
             screen_terms=_flag(environ, "MEETING_NOTES_SCREEN_TERMS", False),
             live_mode=_choice(environ, "MEETING_NOTES_LIVE_MODE", "thread", LIVE_MODES),
