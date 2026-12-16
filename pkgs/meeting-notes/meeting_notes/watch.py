@@ -421,11 +421,15 @@ class Watcher:
                 ready.append(mid)
             if not ready:
                 return False
+            batch = ready[:NOTES_BATCH]
+            planned = [mid for mid in batch if self._context_planned(mid)]
             deadline = self.clock() + timedelta(seconds=context_module.TIMEOUT)
-            for mid in ready[:NOTES_BATCH]:
-                self._context(mid, now, deadline)
-            with_context = [mid for mid in ready[:NOTES_BATCH] if context_module.exists(self.cfg, mid)]
-            result = self.run_notes(now, with_context)
+            briefs = threading.Thread(target=self._contexts, args=(batch, now, deadline), daemon=True)
+            briefs.start()
+            try:
+                result = self.run_notes(now, planned)
+            finally:
+                briefs.join()
             with state.locked(self.cfg.state_path) as st:
                 unfinished = [
                     mid
@@ -484,23 +488,36 @@ class Watcher:
         text = context_module.render(self.cfg, mid)
         return self._opencode(name, text, context_module.AGENT, timeout)
 
-    def _context(self, mid, now, deadline):
+    def _context_planned(self, mid):
         if not context_module.configured(self.cfg):
             LOG.info("no context command configured, notes of %s go on without context", mid)
-            return
+            return False
         if context_module.interrupted(self.cfg, mid):
             LOG.warning("context run of %s was interrupted, discarding its partial context.md", mid)
             context_module.discard(self.cfg, mid)
-        if context_module.exists(self.cfg, mid):
-            return
         if context_module.failed(self.cfg, mid):
             LOG.info("context of %s already failed, notes go on without context", mid)
+            return False
+        if not context_module.exists(self.cfg, mid):
+            context_module.begin(self.cfg, mid)
+        return True
+
+    def _contexts(self, mids, now, deadline):
+        for mid in mids:
+            try:
+                self._context(mid, now, deadline)
+            except Exception:
+                LOG.exception("context step of %s failed, notes go on without context", mid)
+                context_module.finish(self.cfg, mid)
+
+    def _context(self, mid, now, deadline):
+        if not context_module.interrupted(self.cfg, mid):
             return
         remaining = int((deadline - self.clock()).total_seconds())
         if remaining <= 0:
             LOG.warning("context budget spent, notes of %s go on without context", mid)
+            context_module.finish(self.cfg, mid)
             return
-        context_module.begin(self.cfg, mid)
         try:
             result = self.run_context(mid, now, min(context_module.TIMEOUT, remaining))
         except Exception:

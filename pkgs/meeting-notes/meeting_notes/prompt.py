@@ -27,18 +27,22 @@ the meeting, and add '(?)' only when truly unsure. Never reassign 'me'. Change a
 'others:<Name>' label only on a strong cue (the person is named or addressed just before, or \
 describes their own work without ambiguity); otherwise keep the name and write '<Name> (?)'.
 
-${context_block}The shell runs only `meeting-notes pending` and `meeting-notes finish ...`, each as a \
+${context_block}The shell runs only `meeting-notes pending`, `meeting-notes transcript ...`, \
+`meeting-notes context-wait ...` and `meeting-notes finish ...`, each as a \
 command of its own: any other command, and any chained command (`;`, `&&`, `|`), is \
 refused. Use the read, glob and grep tools for files.
 
 $slack_rule Never read, print or source .env or any other credentials file.""")
 
-CONTEXT_SENTENCE = Template("""For these meetings a context brief was prepared: work/<id>/context.md exists for \
-$context_ids. It serves only to spell names and terms, to name speakers and to link topics. A name \
+CONTEXT_SENTENCE = Template("""For these meetings a context brief, work/<id>/context.md, is ready or \
+being prepared while you work, for $context_ids. Read it when it exists; before step 5, run \
+`meeting-notes context-wait --id <id>`, which waits for it (at most 100 s) and prints ready, \
+failed, missing or running, and use the brief for the notes only after ready. It serves only to \
+spell names and terms, to name speakers and to link topics. A name \
 in its participant list names a speaker label only when the transcript, screen.txt or glossary.md \
 confirms it too; otherwise keep the label and write '(?)'. It is never a source of meeting \
 content: nothing from it goes under Décisions, Actions, Questions ouvertes, Discussions or \
-Contexte notable. For these meetings only, end the notes with the section '## Liens avec \
+Contexte notable. For a meeting whose brief is ready, end the notes with the section '## Liens avec \
 l'existant', one bullet per link between what was said and the context, each bullet with the \
 [HH:MM] of the transcript line where the subject was said out loud and the source link from \
 context.md; a link nobody said out loud is not written, and a bullet never carries content that \

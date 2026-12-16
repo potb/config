@@ -295,22 +295,36 @@ def _session(model, threads):
     return onnxruntime.InferenceSession(str(model), options, providers=["CPUExecutionProvider"])
 
 
-def silero_probs(model, threads):
-    import numpy as np
+class VadStream:
+    def __init__(self, session, hidden=None, context=None, rest=None):
+        import numpy as np
 
+        self.session = session
+        self.hidden = np.zeros((2, 1, 128), dtype=np.float32) if hidden is None else hidden
+        self.context = np.zeros(VAD_CONTEXT, dtype=np.float32) if context is None else context
+        self.rest = np.zeros(0, dtype=np.float32) if rest is None else rest
+        self.rate = np.array(SAMPLE_RATE, dtype=np.int64)
+
+    def feed(self, samples):
+        import numpy as np
+
+        audio = np.concatenate([self.rest, samples.astype(np.float32, copy=False)])
+        found = []
+        frames = len(audio) // VAD_FRAME
+        for index in range(frames):
+            frame = np.concatenate([self.context, audio[index * VAD_FRAME:(index + 1) * VAD_FRAME]])[None]
+            prob, self.hidden = self.session.run(None, {"input": frame, "state": self.hidden, "sr": self.rate})
+            self.context = frame[0, -VAD_CONTEXT:]
+            found.append(float(prob[0, 0]))
+        self.rest = audio[frames * VAD_FRAME:].copy()
+        return found
+
+
+def silero_probs(model, threads):
     session = _session(model, threads)
 
     def probs(audio):
-        hidden = np.zeros((2, 1, 128), dtype=np.float32)
-        context = np.zeros(VAD_CONTEXT, dtype=np.float32)
-        rate = np.array(SAMPLE_RATE, dtype=np.int64)
-        found = []
-        for index in range(len(audio) // VAD_FRAME):
-            frame = np.concatenate([context, audio[index * VAD_FRAME:(index + 1) * VAD_FRAME]])[None]
-            prob, hidden = session.run(None, {"input": frame, "state": hidden, "sr": rate})
-            context = frame[0, -VAD_CONTEXT:]
-            found.append(float(prob[0, 0]))
-        return found
+        return VadStream(session).feed(audio)
 
     return probs
 
@@ -339,18 +353,25 @@ def wespeaker_embedder(model, threads):
     return embed
 
 
+def segment(audio, begin, end):
+    return audio[int(begin * SAMPLE_RATE):int(end * SAMPLE_RATE)]
+
+
 def diarize_audio(audio, probs, embed, prints=(), min_speech=MIN_SPEECH_SECONDS):
+    return analyse(
+        len(audio) / SAMPLE_RATE, probs(audio), lambda begin, end: embed(segment(audio, begin, end)), prints, min_speech
+    )
+
+
+def analyse(total, frame_probs, embed_span, prints=(), min_speech=MIN_SPEECH_SECONDS):
     import numpy as np
 
-    total = len(audio) / SAMPLE_RATE
-    regions = speech_regions(probs(audio), total)
+    regions = speech_regions(frame_probs, total)
     speech = sum(end - begin for begin, end in regions)
     if speech < min_speech:
         raise TooLittleSpeech(f"only {speech:.0f} s of speech on the others track, need {min_speech:.0f} s")
     spans = windows(regions)
-    embeddings = np.stack([
-        embed(audio[int(begin * SAMPLE_RATE):int(end * SAMPLE_RATE)]) for begin, end in spans
-    ]).astype(np.float32)
+    embeddings = np.stack([embed_span(begin, end) for begin, end in spans]).astype(np.float32)
     labels, k, values = cluster(embeddings)
     found, centroids = turns(spans, embeddings, labels, regions, total)
     talk = [0.0] * k
@@ -431,7 +452,7 @@ def _parse(text):
     return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
-def run(cfg, mid, out=None, probs=None, embed=None, decode=None):
+def run(cfg, mid, out=None, probs=None, embed=None, decode=None, vad_session=None):
     import numpy as np
 
     st = state.load(cfg.state_path)
@@ -446,12 +467,43 @@ def run(cfg, mid, out=None, probs=None, embed=None, decode=None):
     )
     if not items:
         raise TooLittleSpeech("no others chunks")
-    audio, pieces, skipped = assemble(items, decode or (lambda path: decode_chunk(cfg, path)))
-    if not pieces:
-        raise DiarizationError("no readable others chunk")
-    probs = probs or silero_probs(cfg.speech_vad_model, cfg.diarization_threads)
+    decode = decode or (lambda path: decode_chunk(cfg, path))
+    stream = None
+    if probs is None:
+        from . import diarize_live
+
+        if diarize_live.cache_path(cfg, mid).is_file():
+            session = vad_session or _session(cfg.speech_vad_model, cfg.diarization_threads)
+            stream = diarize_live.resume(cfg, mid, items, session)
     embed = embed or wespeaker_embedder(cfg.speaker_model, cfg.diarization_threads)
-    summary, arrays = diarize_audio(audio, probs, embed, voices_module.load(cfg.voices_dir))
+    prints = voices_module.load(cfg.voices_dir)
+    live = None
+    if stream is not None:
+        reused = len(stream.consumed)
+        for t0, path in items[reused:]:
+            stream.add(t0, path, decode(path))
+        pieces, skipped = stream.pieces, stream.skipped
+        if not pieces:
+            raise DiarizationError("no readable others chunk")
+        cached = []
+
+        def embed_span(begin, end):
+            found = stream.vector(begin, end)
+            if found is None:
+                return embed(stream.segment(begin, end))
+            cached.append(1)
+            return found
+
+        summary, arrays = analyse(stream.total, stream.probs, embed_span, prints)
+        live = {"chunks_reused": reused, "windows_reused": len(cached)}
+    else:
+        audio, pieces, skipped = assemble(items, decode)
+        if not pieces:
+            raise DiarizationError("no readable others chunk")
+        if probs is None and vad_session is not None:
+            probs = VadStream(vad_session).feed
+        probs = probs or silero_probs(cfg.speech_vad_model, cfg.diarization_threads)
+        summary, arrays = diarize_audio(audio, probs, embed, prints)
     np.savez(out / SPEAKERS_NPZ, **arrays)
     data = {
         "meeting": mid,
@@ -465,6 +517,8 @@ def run(cfg, mid, out=None, probs=None, embed=None, decode=None):
         ],
         "skipped_chunks": skipped,
     }
+    if live is not None:
+        data["live"] = live
     _write_json(out / SPEAKERS_JSON, data)
     return data
 

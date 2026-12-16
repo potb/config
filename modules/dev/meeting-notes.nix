@@ -371,6 +371,9 @@ in {
             (rule "allow" "external_directory" "${meetingsDir}/*")
             (rule "allow" "shell" "meeting-notes pending")
             (rule "allow" "shell" "meeting-notes finish *")
+            (rule "allow" "shell" "meeting-notes transcript *")
+            (rule "allow" "shell" "meeting-notes context-wait *")
+            (rule "allow" "subagent" "meeting-notes-transcript")
           ]
           ++ rules "deny" "read" [
             "*.png"
@@ -400,6 +403,7 @@ in {
             "glossary.md"
             "company"
             "*transcript.txt"
+            "*transcript.md"
             "*meta.json"
             "*context.md"
           ]
@@ -437,6 +441,43 @@ in {
             "*/voices/*"
           ]
           ++ rules "deny" "shell" ["*;*" "*&&*" "*|*" "*>*" "*<*" "*`*" "*$(*"];
+      };
+      agents.meeting-notes-transcript = {
+        description = "Rewrites one part of a meeting transcript, corrected, into one transcript-part file";
+        mode = "subagent";
+        hidden = true;
+        system = ''
+          You rewrite one part of a meeting transcript. Read the part rules of step 4 in pipe.md
+          in the current directory, glossary.md, the brief you are given and, as the part rules say,
+          the context around your lines of work/<id>/transcript.txt. Write the lines of your range,
+          corrected, to the one transcript-part file you are given, with the speaker names you are
+          given. Write nothing else, and never summarise: every line of your range is in your part.
+          Answer with one line listing the kinds of corrections made.
+        '';
+        permissions =
+          [(rule "deny" "*" "*")]
+          ++ rules "allow" "read" ["*"]
+          ++ rules "deny" "read" ["/*"]
+          ++ rules "allow" "read" [dataDir "${dataDir}/*" meetingsDir "${meetingsDir}/*"]
+          ++ [
+            (rule "allow" "glob" "*")
+            (rule "allow" "grep" "*")
+            (rule "allow" "external_directory" "${meetingsDir}/*")
+          ]
+          ++ rules "allow" "edit" ["*/transcript-part-*.md"]
+          ++ rules "deny" "read" [
+            "*.png"
+            "*.jpg"
+            "*.webp"
+            "*.ppm"
+            "*.npz"
+            "*.env"
+            "*.env.*"
+            "voices"
+            "voices/*"
+            "*/voices"
+            "*/voices/*"
+          ];
       };
     };
     searchIgnore = ''
