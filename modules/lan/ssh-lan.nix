@@ -42,7 +42,9 @@ in {
       extraStopCommands = lib.concatStringsSep "\n" delRules;
     };
 
-    users.users.potb.openssh.authorizedKeys.keys = lib.optional (keys ? kerberos) keys.kerberos;
+    users.users.potb.openssh.authorizedKeys.keys =
+      lib.optional (keys ? kerberos) keys.kerberos
+      ++ lib.optional (keys ? phone) keys.phone;
   };
 
   darwin = {

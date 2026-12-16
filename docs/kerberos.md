@@ -176,7 +176,10 @@ other two needs.
 - **Authorised key.** `shared/keys.nix` maps a host name to its public key.
   `modules/lan/ssh-lan.nix` authorises the `kerberos` entry on charon, guarded
   by `keys ? kerberos`. After a new key is generated on the Mac, replace that
-  entry with the new public key and run `nh os switch .` on charon.
+  entry with the new public key and run `nh os switch .` on charon. The
+  `phone` entry is the key of the herdr mobile app, authorised on charon the
+  same way; a new phone means replacing that entry. Keys go only through this
+  file, never by hand in `~/.ssh/authorized_keys`.
 - **Reaching charon.** The `charon` ssh host sets `HostName charon`, a name
   Tailscale MagicDNS resolves to charon's tailnet address, so `ssh charon` and
   a herdr machine added from that host work away from home too. charon trusts
