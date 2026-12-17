@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ $# -lt 1 ]; then
+  echo "usage: $0 <base> [backup-ref] [tip]" >&2
+  exit 2
+fi
+base=$1
+backup=${2:-}
+tip=${3:-HEAD}
+failed=0
+
+report() {
+  if [ -z "$2" ]; then
+    echo "PASS $1"
+  else
+    echo "FAIL $1"
+    printf '%s\n' "$2" | sed 's/^/  /'
+    failed=1
+  fi
+}
+
+if [ -n "$backup" ]; then
+  if [ "$(git rev-parse "$tip^{tree}")" = "$(git rev-parse "$backup^{tree}")" ]; then
+    report "tree identical to $backup" ""
+  else
+    report "tree identical to $backup" "$(git diff --stat "$backup" "$tip")"
+  fi
+fi
+
+report "author date equals committer date" \
+  "$(git log --format='%h %at %ct %s' "$base..$tip" | awk '$2 != $3')"
+
+report "one-line messages" \
+  "$(git rev-list "$base..$tip" | while read -r c; do
+    [ "$(git log -1 --format=%B "$c" | grep -c .)" -eq 1 ] || git log -1 --format='%h %s' "$c"
+  done)"
+
+report "conventional subjects" \
+  "$(git log --format='%h %s' "$base..$tip" |
+    grep -vE '^[0-9a-f]+ (feat|fix|chore|docs|perf|build|refactor|test|ci|style|revert)(\([a-z0-9._-]+\))?!?: .+' || true)"
+
+report "subjects at most 72 characters" \
+  "$(git log --format='%s' "$base..$tip" | awk 'length > 72 { print length ": " $0 }')"
+
+report "ASCII-only subjects" \
+  "$(git log --format='%h %s' "$base..$tip" | LC_ALL=C grep '[^ -~]' || true)"
+
+decreases=$(git log --reverse --format='%h %at %s' "$base..$tip" |
+  awk 'prev != "" && $2 < prev { print $0 " (earlier than the commit before it)" } { prev = $2 }')
+if [ -n "$decreases" ]; then
+  echo "WARN author dates go backwards (check whether the original history already did):"
+  printf '%s\n' "$decreases" | sed 's/^/  /'
+fi
+
+echo "commits: $(git rev-list --count "$base..$tip")"
+exit "$failed"

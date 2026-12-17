@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+mode=${1:-timeline}
+range=${2:-HEAD}
+upstream=$(git rev-parse --abbrev-ref '@{upstream}' 2>/dev/null || true)
+
+timeline() {
+  if [ -n "$upstream" ]; then
+    echo "upstream $upstream: ahead $(git rev-list --count "$upstream..HEAD"), behind $(git rev-list --count "HEAD..$upstream")"
+  fi
+  echo "merge commits in range: $(git rev-list --merges --count "$range")"
+  printf 'n\tcommit\tauthor\tcommitter\tsize\tflags\tsubject\n'
+  local n=0 prev_at=""
+  git log --reverse --date=format:%F_%R --format='%h %at %ct %ad %cd %s' "$range" |
+    while read -r hash at ct ad cd subject; do
+      n=$((n + 1))
+      size=$(git show --shortstat --format= "$hash" |
+        awk '{i = 0; d = 0; for (k = 2; k <= NF; k++) { if ($k ~ /^insertion/) i = $(k - 1); if ($k ~ /^deletion/) d = $(k - 1) } print $1 "f +" i " -" d}')
+      flags=""
+      [ "$at" = "$prev_at" ] && flags+="same-author-time,"
+      [ "$at" != "$ct" ] && flags+="recommitted,"
+      if [ -n "$upstream" ] && git merge-base --is-ancestor "$hash" "$upstream"; then
+        flags+="pushed,"
+      fi
+      flags=${flags%,}
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "$hash" "$ad" "$cd" "${size:-0f}" "${flags:--}" "$subject"
+      prev_at=$at
+    done
+}
+
+files() {
+  git log --reverse --format='@%h %s' --name-only "$range" |
+    awk '
+      /^@/ { if (line != "") print line; line = substr($0, 2); split("", seen); next }
+      NF {
+        n = split($0, part, "/")
+        key = part[1]
+        for (i = 2; i <= n && i <= 3; i++) key = key "/" part[i]
+        if (!(key in seen)) { seen[key] = 1; line = line " | " key }
+      }
+      END { if (line != "") print line }
+    '
+}
+
+encrypted() {
+  local log sealed
+  log=$(mktemp)
+  sealed=$(mktemp)
+  git log --reverse --format='@%h %s' --name-only "$range" >"$log"
+  grep -v '^@' "$log" | grep . | sort -u |
+    git check-attr --stdin filter | sed -n 's/: filter: git-crypt$//p' >"$sealed"
+  awk '
+    NR == FNR { sealed[$0] = 1; next }
+    /^@/ { if (hit) print line; line = substr($0, 2); hit = 0; next }
+    NF && ($0 in sealed) { line = line " | " $0; hit = 1 }
+    END { if (hit) print line }
+  ' "$sealed" "$log"
+  rm -f "$log" "$sealed"
+}
+
+case "$mode" in
+  timeline) timeline ;;
+  files) files ;;
+  encrypted) encrypted ;;
+  *)
+    echo "usage: $0 timeline|files|encrypted [range]" >&2
+    exit 2
+    ;;
+esac
