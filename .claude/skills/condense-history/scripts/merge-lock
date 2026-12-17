@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+import json
+import sys
+
+MISSING = object()
+
+
+def merge_node(base, ours, theirs):
+    if theirs == base or theirs == ours:
+        return ours
+    if ours == base:
+        return theirs
+    repinned = ours.get("original") != base.get("original")
+    if repinned and theirs.get("original") == base.get("original"):
+        return ours
+    return {**theirs, "inputs": merge_keys(*(node.get("inputs", {}) for node in (base, ours, theirs)))}
+
+
+def pick_value(base, ours, theirs):
+    return ours if theirs == base else theirs
+
+
+def merge_keys(base, ours, theirs, merge_value=pick_value):
+    merged = {}
+    for key in sorted({*ours, *theirs}):
+        before, left, right = (value.get(key, MISSING) for value in (base, ours, theirs))
+        if left is MISSING:
+            value = right if before is MISSING else MISSING
+        elif right is MISSING:
+            value = left if before is MISSING else MISSING
+        else:
+            value = merge_value({} if before is MISSING else before, left, right)
+        if value is not MISSING:
+            merged[key] = value
+    return merged
+
+
+def without_empty_inputs(node):
+    return {key: value for key, value in sorted(node.items()) if key != "inputs" or value}
+
+
+def reachable(nodes, name, seen, missing):
+    if name in seen:
+        return
+    if name not in nodes:
+        missing.add(name)
+        return
+    seen.add(name)
+    for target in nodes[name].get("inputs", {}).values():
+        if isinstance(target, str):
+            reachable(nodes, target, seen, missing)
+
+
+base, ours, theirs = (json.load(open(path)) for path in sys.argv[1:4])
+nodes = merge_keys(base["nodes"], ours["nodes"], theirs["nodes"], merge_node)
+seen, missing = set(), set()
+reachable(nodes, "root", seen, missing)
+if missing:
+    sys.exit(f"flake.lock refers to missing nodes: {', '.join(sorted(missing))}")
+lock = {**ours, "nodes": {name: without_empty_inputs(nodes[name]) for name in sorted(seen)}}
+with open(sys.argv[2], "w") as output:
+    output.write(json.dumps(lock, indent=2, ensure_ascii=False) + "\n")

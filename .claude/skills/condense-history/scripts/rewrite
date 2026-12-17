@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+import os
+import pathlib
+import shlex
+import subprocess
+import sys
+
+USAGE = "usage: rewrite start <base> <todo> | continue | apply | sync <original-commit>"
+BIN = pathlib.Path(__file__).resolve().parent
+
+
+def run(*args, check=True, cwd=None, **env):
+    result = subprocess.run(
+        args, cwd=cwd, capture_output=True, text=True, errors="replace",
+        env={**os.environ, "GIT_EDITOR": "true", **env},
+    )
+    if check and result.returncode:
+        sys.exit(f"{shlex.join(map(str, args))}\n{result.stderr}")
+    return result.stdout.strip()
+
+
+def git(*args, **options):
+    return run("git", *args, **options)
+
+
+COMMON = pathlib.Path(git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+STATE = COMMON / "condense-history"
+WORKTREE = STATE / "worktree"
+
+
+def in_tree(*args, **options):
+    return git(*args, cwd=WORKTREE, **options)
+
+
+def backup():
+    return (STATE / "backup").read_text().strip()
+
+
+def picked(line):
+    words = line.split()
+    return git("rev-parse", words[1]) if words and words[0] in ("pick", "fixup") else None
+
+
+def original_prefixes(base):
+    commits = git("rev-list", "--reverse", f"{base}..{backup()}").split()
+    return {frozenset(commits[: n + 1]): commit for n, commit in enumerate(commits)}
+
+
+def with_sync_points(todo, base):
+    prefixes = original_prefixes(base)
+    lines = [line for line in todo.splitlines() if line.strip()]
+    done, output = set(), []
+    for line, following in zip(lines, [*lines[1:], ""]):
+        output.append(line)
+        commit = picked(line)
+        if commit:
+            done.add(commit)
+        if not following.startswith(("fixup", "exec")) and frozenset(done) in prefixes:
+            output.append(f"exec {BIN}/rewrite sync {prefixes[frozenset(done)]}")
+    return "\n".join(output) + "\n"
+
+
+def start(base, todo):
+    base = git("rev-parse", base)
+    (STATE / "base").write_text(base)
+    (STATE / "todo").write_text(with_sync_points(pathlib.Path(todo).read_text(), base))
+    git("worktree", "add", "--no-checkout", "--detach", str(WORKTREE), backup())
+    private = pathlib.Path(in_tree("rev-parse", "--absolute-git-dir"))
+    (private / "git-crypt").symlink_to(COMMON / "git-crypt")
+    in_tree("reset", "--hard", "HEAD")
+    in_tree(
+        "rebase", "-i", "--committer-date-is-author-date", base,
+        check=False, GIT_SEQUENCE_EDITOR=f"cp {shlex.quote(str(STATE / 'todo'))}",
+    )
+    advance()
+
+
+def advance():
+    prefixes = original_prefixes((STATE / "base").read_text())
+    progress = pathlib.Path(in_tree("rev-parse", "--absolute-git-dir")) / "rebase-merge"
+    previous = None
+    while progress.is_dir():
+        done = (progress / "done").read_text().splitlines()
+        position = (len(done), in_tree("rev-parse", "HEAD"))
+        if position == previous:
+            sys.exit(f"stuck after: {done[-1]}\nlook at git status in {WORKTREE}")
+        previous = position
+        applied = frozenset(filter(None, map(picked, done)))
+        conflicts = in_tree("diff", "--name-only", "--diff-filter=U").splitlines()
+        if conflicts and applied in prefixes:
+            in_tree("read-tree", "-u", "--reset", prefixes[applied])
+            print(f"known tree {prefixes[applied][:7]}: {done[-1]}")
+        elif conflicts:
+            print(f"CONFLICT {done[-1]}\nin {WORKTREE}:")
+            print("\n".join(f"  {path}" for path in conflicts))
+            sys.exit(1)
+        in_tree("rebase", "--continue", check=False)
+    print(f"done: {in_tree('log', '-1', '--format=%h %s')}")
+    if (STATE / "sync.log").exists():
+        print((STATE / "sync.log").read_text())
+
+
+def sync(original):
+    difference = git("diff", "--no-ext-diff", "--stat", original, "HEAD")
+    if not difference:
+        return
+    with open(STATE / "sync.log", "a") as log:
+        log.write(f"SYNC to {original[:7]} at {git('log', '-1', '--format=%s')}\n{difference}\n")
+    git("read-tree", "-u", "--reset", original)
+    date = git("log", "-1", "--format=%ad", "--date=raw")
+    git("commit", "--amend", "--no-verify", "--no-edit", "-q", GIT_COMMITTER_DATE=date)
+
+
+def apply():
+    new, old = in_tree("rev-parse", "HEAD"), git("rev-parse", backup())
+    if git("rev-parse", f"{new}^{{tree}}") != git("rev-parse", f"{old}^{{tree}}"):
+        sys.exit("the final tree differs from the backup, nothing applied")
+    branch = git("symbolic-ref", "HEAD")
+    git("update-ref", "-m", "condense-history: apply", branch, new, old)
+    print(f"{branch}: {old[:7]} -> {new[:7]}")
+
+
+commands = {("start", 2): start, ("continue", 0): advance, ("apply", 0): apply, ("sync", 1): sync}
+command = commands.get((sys.argv[1] if len(sys.argv) > 1 else "", len(sys.argv) - 2))
+if not command:
+    sys.exit(USAGE)
+command(*sys.argv[2:])

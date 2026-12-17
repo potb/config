@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ $# -ne 3 ]; then
+  echo "usage: $0 <base> <tip> <todo>" >&2
+  exit 2
+fi
+base=$1 tip=$2 todo=$3
+failed=0
+
+listed=$(awk '$1 ~ /^(p|pick|f|fixup|s|squash)$/ { print $2 }' "$todo" | xargs -r -n1 git rev-parse | sort)
+expected=$(git rev-list "$base..$tip" | sort)
+
+duplicates=$(printf '%s\n' "$listed" | uniq -d)
+if [ -n "$duplicates" ]; then
+  echo "listed more than once:"
+  printf '%s\n' "$duplicates" | xargs -n1 git log -1 --format='  %h %s'
+  failed=1
+fi
+missing=$(comm -13 <(printf '%s\n' "$listed" | uniq) <(printf '%s\n' "$expected"))
+if [ -n "$missing" ]; then
+  echo "missing from the todo:"
+  printf '%s\n' "$missing" | xargs -n1 git log -1 --format='  %h %s'
+  failed=1
+fi
+extra=$(comm -23 <(printf '%s\n' "$listed" | uniq) <(printf '%s\n' "$expected"))
+if [ -n "$extra" ]; then
+  echo "not in $base..$tip:"
+  printf '%s\n' "$extra" | xargs -n1 git log -1 --format='  %h %s'
+  failed=1
+fi
+
+while IFS= read -r subject; do
+  if [ "${#subject}" -gt 72 ]; then
+    echo "subject over 72 characters (${#subject}): $subject"
+    failed=1
+  fi
+  if printf '%s' "$subject" | LC_ALL=C grep -q '[^ -~]'; then
+    echo "non-ASCII subject: $subject"
+    failed=1
+  fi
+done < <(sed -n 's/^exec .* -m "\(.*\)"$/\1/p' "$todo")
+
+picks=$(grep -cE '^(p|pick) ' "$todo" || true)
+echo "commits listed: $(printf '%s\n' "$listed" | grep -c . || true), expected: $(printf '%s\n' "$expected" | grep -c . || true), new commits: $picks"
+exit "$failed"

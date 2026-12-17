@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -u
+
+ours=$2 path=$4
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+decrypt() {
+  if [ -s "$1" ] && head -c 10 "$1" | grep -q GITCRYPT; then
+    git-crypt smudge <"$1" >"$2"
+  else
+    cp "$1" "$2"
+  fi
+}
+
+decrypt "$1" "$work/base" || exit 2
+decrypt "$2" "$work/ours" || exit 2
+decrypt "$3" "$work/theirs" || exit 2
+
+git merge-file --diff3 -L "ours:$path" -L "base:$path" -L "theirs:$path" \
+  "$work/ours" "$work/base" "$work/theirs"
+status=$?
+
+git-crypt clean <"$work/ours" >"$ours" || exit 2
+[ "$status" -eq 0 ]

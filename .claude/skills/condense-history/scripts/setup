@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+backup=${1:-backup/pre-condense}
+gitdir=$(git rev-parse --absolute-git-dir)
+state=$gitdir/condense-history
+here=$(cd "$(dirname "$0")" && pwd)
+
+if [ -e "$state" ]; then
+  echo "already set up ($state exists): run teardown first" >&2
+  exit 1
+fi
+if [ -n "$(git status --porcelain)" ]; then
+  echo "working tree is not clean" >&2
+  exit 1
+fi
+if git rev-parse --verify --quiet "refs/heads/$backup" >/dev/null; then
+  echo "branch $backup already exists" >&2
+  exit 1
+fi
+
+mkdir -p "$state/bin" "$gitdir/info"
+cp "$here"/* "$state/bin/"
+chmod +x "$state/bin/"*
+touch "$state/started"
+echo "$backup" >"$state/backup"
+git config --get core.hooksPath >"$state/hooksPath" || true
+if [ -e "$gitdir/info/attributes" ]; then
+  cp "$gitdir/info/attributes" "$state/attributes"
+fi
+
+git branch "$backup" HEAD
+
+awk '/filter=git-crypt/ { print $1 " merge=gitcrypt-text" }' .gitattributes >>"$gitdir/info/attributes"
+git ls-files | git check-attr --stdin filter | sed -n 's/: filter: git-crypt$//p' |
+  while IFS= read -r path; do
+    if [ -e "$path" ] && [ ! -s "$path" ]; then
+      echo "$path" >>"$state/empty-sealed"
+      echo "$path -filter -diff merge=binary" >>"$gitdir/info/attributes"
+      rm "$path"
+      git checkout -q -- "$path"
+    fi
+  done
+git config merge.gitcrypt-text.name "git-crypt plaintext merge (condense-history)"
+git config merge.gitcrypt-text.driver "$state/bin/gitcrypt-merge %O %A %B %P"
+echo "flake.lock merge=flake-lock" >>"$gitdir/info/attributes"
+git config merge.flake-lock.name "flake.lock merge by node (condense-history)"
+git config merge.flake-lock.driver "$state/bin/merge-lock %O %A %B"
+git config core.hooksPath /dev/null
+
+echo "backup branch: $backup -> $(git rev-parse --short HEAD)"
+echo "scripts for the rebase: $state/bin"
