@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+backup=${1:-backup/pre-condense}
+gitdir=$(git rev-parse --absolute-git-dir)
+state=$gitdir/condense-history
+here=$(cd "$(dirname "$0")" && pwd)
+
+if [ -e "$state" ]; then
+  echo "already set up ($state exists): run teardown first" >&2
+  exit 1
+fi
+if [ -n "$(git status --porcelain)" ]; then
+  echo "working tree is not clean" >&2
+  exit 1
+fi
+if git rev-parse --verify --quiet "refs/heads/$backup" >/dev/null; then
+  echo "branch $backup already exists" >&2
+  exit 1
+fi
+
+mkdir -p "$state/bin" "$gitdir/info"
+cp "$here"/* "$state/bin/"
+chmod +x "$state/bin/"*
+touch "$state/started"
+echo "$backup" >"$state/backup"
+git config --get core.hooksPath >"$state/hooksPath" || true
+if [ -e "$gitdir/info/attributes" ]; then
+  cp "$gitdir/info/attributes" "$state/attributes"
+fi
+
+git branch "$backup" HEAD
+
+awk '/filter=git-crypt/ { print $1 " merge=gitcrypt-text" }' .gitattributes >>"$gitdir/info/attributes"
+git config merge.gitcrypt-text.name "git-crypt plaintext merge (condense-history)"
+git config merge.gitcrypt-text.driver "$state/bin/gitcrypt-merge %O %A %B %P"
+git config core.hooksPath /dev/null
+
+echo "backup branch: $backup -> $(git rev-parse --short HEAD)"
+echo "scripts for the rebase: $state/bin"
