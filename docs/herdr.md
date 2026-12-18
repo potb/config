@@ -70,8 +70,126 @@ it moves with the herdr version.
 
 herdr-app, the Herdr desktop window, comes from `numtide/llm-agents.nix` and is
 installed by `modules/dev/herdr.nix` through the `herdr-app` overlay in
-`overlays/custom-packages.nix`. On Linux the overlay passes the upstream package
-through unchanged, since it already installs a `.desktop` file and an icon.
+`overlays/custom-packages.nix`. On Linux upstream already installs a `.desktop`
+file and an icon; `pkgs/herdr-app` keeps its `share` and replaces only
+`bin/herdr-app` with a launcher, described next.
+
+### Launch on Linux (herdr-app.service)
+
+herdr-app was found running inside the cgroup of a herdr-core terminal holder
+(`app.slice/hc-hold-<id>.service`), because it had been started from a shell in
+a herdr pane. That unit holds every agent and its subprocesses: thousands of
+tasks, about 20 GB of RAM with peaks at 56 GB, kernel OOM kills, and
+`OOMScoreAdjust=200`. The window then competed with the agents for CPU, I/O and
+memory, and was among the first OOM candidates. It now runs in a unit of its
+own, whatever started it.
+
+- `bin/herdr-app` is `pkgs/herdr-app/linux-launcher.sh`. With any argument
+  (`status`, `check`, `shot`, `do`, `ls`, `commands`), it execs upstream's
+  wrapped binary in the caller's context, as before. With no argument it runs
+  `systemctl --user start herdr-app.service`. If the unit is already active it
+  starts nothing and asks Hyprland to focus the window (class `herdr-app`),
+  through `hyprctl --instance 0`, because a shell in a pane can carry a stale
+  `HYPRLAND_INSTANCE_SIGNATURE`. The Lua dispatcher (Hyprland 0.57 with a Lua
+  config) is tried first, then the old `focuswindow`. systemd itself keeps a
+  single instance: two launches at the same time join the same start job.
+- The launcher falls back to running the binary directly when there is no
+  `systemctl`, the user manager does not answer, or `herdr-app.service` is not
+  loaded (the package used without this module). The unit's `ExecStart` calls
+  upstream's wrapper (`pkgs.herdr-app.unwrapped`), so the launcher never runs
+  inside the unit and needs no guard against recursion. An earlier version set
+  `HERDR_APP_UNIT=1` in the unit and exec'd the binary when it saw it. When the
+  window started first, its `herdr-core connect` started the server and the
+  holder, which keep the environment of whatever started them (see Claude
+  sessions inside herdr-core), so every pane inherited the variable and a bare
+  `herdr-app` in a pane started a second window in the holder's cgroup.
+- When the unit is active, the launcher reads the unit's `cgroup.procs` and
+  looks for a process whose executable is named like `herdr-app` (upstream's
+  `.herdr-app-wrapped`). If there is none, the window has gone while another
+  process keeps the cgroup alive (see `ExitType=cgroup` below), and it runs
+  `systemctl --user restart herdr-app.service` instead of focusing. If the
+  cgroup cannot be read it assumes the window is there.
+- `pkgs/herdr-app/linux-launcher-test.sh`, run by the
+  `.#checks.x86_64-linux.herdr-app-launcher` flake check, runs the launcher
+  with stub `systemctl`, `hyprctl`, binary, `/proc` and cgroup tree, and checks
+  each branch: an argument, an unloaded unit, an inactive unit (also with an
+  inherited `HERDR_APP_UNIT`), an active unit with its window, and an active
+  unit whose window is gone.
+- rofi drun uses upstream's `.desktop` file, whose `Exec=herdr-app` resolves to
+  the launcher on `PATH`, so rofi, a terminal and a herdr pane all go through
+  the unit.
+- `herdr-app.service` (`modules/dev/herdr.nix`) runs in `herdr.slice`, a slice
+  of its own beside `app.slice`, with `CPUWeight=1000` and `IOWeight=1000`
+  (ten times the default of `app.slice`, where the agents run) and
+  `MemoryLow=512M` on both the slice and the service. herdr-app used about
+  150 MB of RSS when measured.
+- `MemoryLow` is capped by every ancestor cgroup: `user.slice`,
+  `user-1000.slice` and `user@1000.service` have none by default, which makes
+  any `MemoryLow` in a user unit worth nothing. The module's `nixos` part adds
+  `MemoryLow=512M` drop-ins to `user.slice`, `user-.slice` and
+  `user@.service`. With `memory_recursiveprot` (systemd's default mount option)
+  the protection flows down to the slice that claims it, `herdr.slice`.
+  `user@.service` has `X-RestartIfChanged=false`, so the switch only reloads
+  the unit files and applies the new value to the running cgroups.
+- `OOMScoreAdjust=100`, not negative: systemd runs the user manager with
+  `oom_score_adj` 100, and an unprivileged process cannot go below the lowest
+  value root gave it. A negative value is silently replaced by 100 (checked
+  with `systemd-run --user -p OOMScoreAdjust=-100`). 100 is still below the
+  200 that herdr-core gives its holders, so the kernel OOM killer picks agents
+  first.
+- `Restart=on-failure` with `RestartSec=2`. Quitting the window (`window.close`
+  quits on Linux) exits 0 and leaves the unit stopped. The unit has no
+  `[Install]` section, so nothing starts it at login: the window stays manual,
+  as before. `After` and `PartOf` `graphical-session.target` order it inside the
+  session and stop it with the session.
+- `ExitType=cgroup`: for `app.restart` and `app.update`, gpui's Linux platform
+  spawns `/usr/bin/env bash -c` with a script that waits for the old process to
+  exit and then starts the binary again (the binary logs "Restarting process,
+  using app path"). With the default exit type systemd would stop the unit, and kill that
+  restarter, as soon as the main process exits. With `cgroup` the unit stays
+  active until the last process of its cgroup exits. The other side: a program
+  a mod leaves running in the background keeps the unit active after the window
+  quits or crashes, and `Restart=on-failure` does not fire until it exits. The
+  launcher sees no window process in the cgroup and restarts the unit, as
+  described above.
+- `X-SwitchMethod=keep-old`: a Home Manager switch that changes the unit does
+  not restart the window. The new binary is used the next time it starts.
+- Environment: the unit inherits the user manager's environment, where
+  Hyprland imports `WAYLAND_DISPLAY`, `XDG_CURRENT_DESKTOP` and
+  `HYPRLAND_INSTANCE_SIGNATURE` at start (`modules/gui/linux/hyprland.nix`);
+  `XDG_RUNTIME_DIR` and `DISPLAY` are already there. The launcher does not
+  import the caller's environment: a pane's can be stale. `PATH` is set
+  explicitly, in the order a login shell has it: `~/.local/bin`,
+  `~/.cargo/bin`, `/run/wrappers/bin`, `~/.nix-profile/bin`,
+  `/etc/profiles/per-user/<user>/bin`, the default profile and
+  `/run/current-system/sw/bin`. Upstream's wrapper appends the packaged
+  herdr-core last. The mods' `exec` calls (`git`, `python3`, `xdg-open`) and
+  the herdr-core the app connects with come from this `PATH`.
+- herdr-core runs its server and its holders in transient units of their own
+  (`hc-serve-*`, `hc-hold-*` in `app.slice`, through `systemd-run`), so
+  stopping `herdr-app.service` ends only the window and its `herdr-core
+  connect` client. Terminals and agents keep running. Programs a mod starts
+  run in `herdr-app.service`, with the window's priority.
+- stderr and stdout go to the journal: `journalctl --user -u herdr-app`.
+
+Moving a window started before this change into the unit: quit herdr-app
+(terminals stay alive in the holder), then start it again from rofi or with
+`herdr-app`. `systemctl --user status herdr-app` then lists the window's
+process under `herdr.slice/herdr-app.service`, and `ps -o pid,cgroup -C .herdr-app-wrap`
+shows no window left in an `hc-hold-*` unit.
+
+### herdr-core on PATH (~/.local/bin shadow)
+
+`~/.local/bin/herdr-core` is a manual symlink, outside this repo, to a
+herdr-core 0.1.21 store path. `~/.local/bin` comes first on `PATH`, in shells
+and in `herdr-app.service`, so it shadows the 0.1.23 that the Nix profile and
+upstream's herdr-app wrapper provide. The running herdr-core server and holders
+are 0.1.21, and the window connects with the 0.1.21 client that matches them.
+
+Do not remove that link on its own. Remove it only together with a herdr-core
+server restart chosen by the owner (`herdr-core server restart` from a plain
+shell, which ends every terminal), because a newer `connect` client against the
+older running server has not been tested.
 
 On macOS upstream installs only `bin/herdr-app`, which Spotlight and the Dock
 never see. `pkgs/herdr-app` adds `Applications/Herdr.app`, laid out like the

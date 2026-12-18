@@ -2,11 +2,44 @@
   lib,
   stdenvNoCC,
   bash,
+  runCommand,
   herdr-app,
   herdr-core,
 }:
 if !stdenvNoCC.hostPlatform.isDarwin
-then herdr-app
+then
+  stdenvNoCC.mkDerivation {
+    pname = "herdr-app";
+    inherit (herdr-app) version;
+
+    dontUnpack = true;
+
+    installPhase = ''
+      runHook preInstall
+
+      mkdir -p $out/bin
+      cp -rs --no-preserve=mode ${herdr-app}/share $out/share
+
+      substitute ${./linux-launcher.sh} $out/bin/herdr-app \
+        --subst-var-by bash ${bash} \
+        --subst-var-by herdrApp ${herdr-app} \
+        --subst-var-by cgroupRoot /sys/fs/cgroup \
+        --subst-var-by procRoot /proc
+      chmod +x $out/bin/herdr-app
+
+      runHook postInstall
+    '';
+
+    passthru = {
+      unwrapped = herdr-app;
+      tests.launcher = runCommand "herdr-app-launcher-test" {nativeBuildInputs = [bash];} ''
+        ${bash}/bin/bash ${./linux-launcher-test.sh} ${./linux-launcher.sh}
+        touch $out
+      '';
+    };
+
+    meta = herdr-app.meta // {mainProgram = "herdr-app";};
+  }
 else
   stdenvNoCC.mkDerivation {
     pname = "herdr-app";

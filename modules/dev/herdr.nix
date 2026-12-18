@@ -2,8 +2,23 @@
   pkgs,
   lib,
   ...
-}: {
-  nixos = {};
+}: let
+  guiMemoryLow = "512M";
+in {
+  nixos = {
+    systemd.slices.user = {
+      overrideStrategy = "asDropin";
+      sliceConfig.MemoryLow = guiMemoryLow;
+    };
+    systemd.slices."user-" = {
+      overrideStrategy = "asDropin";
+      sliceConfig.MemoryLow = guiMemoryLow;
+    };
+    systemd.services."user@" = {
+      overrideStrategy = "asDropin";
+      serviceConfig.MemoryLow = guiMemoryLow;
+    };
+  };
   darwin = {};
   home = {config, ...}: let
     checkout = "${config.home.homeDirectory}/projects/potb/config/modules/dev/herdr";
@@ -31,6 +46,21 @@
       // lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
         option_as_alt = "left";
       };
+    guiResources = {
+      CPUWeight = 1000;
+      IOWeight = 1000;
+      MemoryLow = guiMemoryLow;
+    };
+    guiPath = [
+      "${config.home.homeDirectory}/.local/bin"
+      "${config.home.homeDirectory}/.cargo/bin"
+      "/run/wrappers/bin"
+      "${config.home.homeDirectory}/.nix-profile/bin"
+      "/etc/profiles/per-user/${config.home.username}/bin"
+      "/nix/var/nix/profiles/default/bin"
+      "/run/current-system/sw/bin"
+    ];
+
     appSettingsFile = pkgs.writeText "herdr-app-settings.json" (builtins.toJSON appSettings);
     appSharedFile = pkgs.writeText "herdr-app-shared.json" (builtins.toJSON {layout = "potb";});
     appKeys =
@@ -148,6 +178,31 @@
           manifest_check = false;
         };
       };
+    };
+
+    linux.systemd.user.slices.herdr = {
+      Unit.Description = "Herdr desktop window, ahead of the agents in app.slice";
+      Slice = guiResources;
+    };
+
+    linux.systemd.user.services.herdr-app = {
+      Unit = {
+        Description = "Herdr desktop window";
+        After = ["graphical-session.target"];
+        PartOf = ["graphical-session.target"];
+        X-SwitchMethod = "keep-old";
+      };
+      Service =
+        guiResources
+        // {
+          ExecStart = "${pkgs.herdr-app.unwrapped}/bin/herdr-app";
+          Environment = ["PATH=${lib.concatStringsSep ":" guiPath}"];
+          Slice = "herdr.slice";
+          ExitType = "cgroup";
+          Restart = "on-failure";
+          RestartSec = 2;
+          OOMScoreAdjust = 100;
+        };
     };
 
     linux.systemd.user.services.herdr-mods-reload = {
