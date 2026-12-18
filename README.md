@@ -6,7 +6,7 @@ Personal NixOS and nix-darwin configuration for my machines.
 
 | Host | System | Description |
 |------|--------|-------------|
-| `charon` | x86_64-linux | NixOS workstation, game troubleshooting see [docs/gaming.md](docs/gaming.md), GPU see [docs/amdgpu.md](docs/amdgpu.md) |
+| `charon` | x86_64-linux | NixOS workstation, game troubleshooting see [docs/gaming.md](docs/gaming.md), GPU see [docs/amdgpu.md](docs/amdgpu.md), swap see [docs/zram.md](docs/zram.md) |
 | `kerberos` | aarch64-darwin | macOS, MacBook Pro M1 Pro, see [docs/kerberos.md](docs/kerberos.md) |
 
 ## Usage
