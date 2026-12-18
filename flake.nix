@@ -400,6 +400,9 @@
       }
       // lib.optionalAttrs (builtins.pathExists ./modules/dev/herdr/effect-gpui/src/index.ts) {
         inherit effect-gpui;
+      }
+      // lib.optionalAttrs (system == "x86_64-linux") {
+        herdr-app-launcher = hostPkgs.${system}.herdr-app.passthru.tests.launcher;
       };
   in {
     formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.alejandra);
