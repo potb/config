@@ -68,8 +68,8 @@
       }
       // lib.optionalAttrs (config.services ? costo-knowledge && config.services.costo-knowledge.enable) {
         knowledge = {
-          type = "stdio";
-          command = "${config.services.costo-knowledge.mcpPackage}/bin/costo-knowledge-mcp";
+          type = "http";
+          url = config.services.costo-knowledge.mcpUrl;
         };
       }
       // lib.optionalAttrs isLinux {
