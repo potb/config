@@ -60,7 +60,7 @@ If it reappears, `opencode debug config` lists it among the sources.
 
 | Claude Code setting | OpenCode equivalent |
 | --- | --- |
-| `model = "claude-opus-5-5"` | `model = "claude-agent/opus"` |
+| `model = "claude-opus-5-6"` | `model = "claude-agent/opus"` |
 | `modelSettings.<model>.effortLevel = "medium"` | `settings.effort = "medium"` on Sonnet and Opus |
 | `autoCompactWindow = 400000` | `compaction.buffer = 600000` tokens |
 | `~/.claude/CLAUDE.md` | `~/.config/opencode/AGENTS.md` |

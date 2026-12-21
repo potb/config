@@ -27,7 +27,7 @@
     jq = "${pkgs.jq}/bin/jq";
 
     settings = {
-      model = "claude-opus-5-5";
+      model = "claude-opus-5-6";
       permissions.defaultMode = "auto";
       outputStyle = "Concise";
       autoCompactWindow = 400000;
@@ -37,8 +37,8 @@
       promptSuggestionEnabled = true;
       worktree.baseRef = "fresh";
       modelSettings = {
-        claude-opus-5-5.effortLevel = "medium";
-        claude-sonnet-5-5.effortLevel = "medium";
+        claude-opus-5-6.effortLevel = "medium";
+        claude-sonnet-5-6.effortLevel = "medium";
       };
       enableWorkflows = true;
       ultracode = true;
