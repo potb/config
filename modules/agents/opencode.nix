@@ -92,7 +92,7 @@
         models = {
           "deepseek-v4.1" = {
             name = "DeepSeek Flash Fast";
-            modelID = "deepseek/deepseek-v4.1-flash-fast";
+            modelID = "deepseek/deepseek-v4.1-flash-1214-fast";
             settings.reasoningEffort = "high";
           };
         };

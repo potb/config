@@ -60,7 +60,7 @@ If it reappears, `opencode debug config` lists it among the sources.
 
 | Claude Code setting | OpenCode equivalent |
 | --- | --- |
-| `model = "claude-opus-5-5"` | `model = "claude-agent/opus"` |
+| `model = "claude-opus-5-6"` | `model = "claude-agent/opus"` |
 | `modelSettings.<model>.effortLevel = "medium"` | `settings.effort = "medium"` on Sonnet and Opus |
 | `autoCompactWindow = 400000` | `compaction.buffer = 600000` tokens |
 | `~/.claude/CLAUDE.md` | `~/.config/opencode/AGENTS.md` |
@@ -105,7 +105,7 @@ without a configuration change. The selector shows only the family name:
 Haiku, Sonnet, Opus or Fable, with no version number.
 
 `vercel-ai/deepseek-v4.1` is a custom provider with `canonical = "vercel"`. The
-model ID is an alias for the gateway's `deepseek/deepseek-v4.1-flash-fast` and
+model ID is an alias for the gateway's `deepseek/deepseek-v4.1-flash-1214-fast` and
 inherits its limits, costs and variants. The selector shows DeepSeek Flash
 Fast, with the version kept only in `modelID`. The provider ID must differ from
 its canonical ID: reusing `vercel` still lists the whole gateway catalog.
