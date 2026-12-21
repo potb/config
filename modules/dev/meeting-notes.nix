@@ -81,6 +81,10 @@
         type = lib.types.nullOr lib.types.str;
         default = null;
       };
+      finishedCommand = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+      };
       ocrLanguages = lib.mkOption {
         type = lib.types.listOf lib.types.str;
         default = ["eng" "fra"];
@@ -311,6 +315,9 @@ in {
       }
       // lib.optionalAttrs (cfg.contextCommand != null) {
         MEETING_NOTES_CONTEXT_COMMAND = cfg.contextCommand;
+      }
+      // lib.optionalAttrs (cfg.finishedCommand != null) {
+        MEETING_NOTES_FINISHED_COMMAND = cfg.finishedCommand;
       }
       // lib.optionalAttrs (gate.shareLabel != null) {
         MEETING_NOTES_OCR_GATE_SHARE_LABEL = gate.shareLabel;
@@ -546,7 +553,7 @@ in {
       Service = {
         ExecStart = "${meetingNotes} watch";
         Environment =
-          lib.mapAttrsToList (name: value: "${name}=${value}") environment
+          lib.mapAttrsToList (name: value: "\"${name}=${lib.escape ["\\" "\""] value}\"") environment
           ++ ["PATH=${servicePath}"];
         Restart = "always";
         RestartSec = 10;
@@ -592,7 +599,7 @@ in {
       Service = {
         ExecStart = "${meetingNotes} worker";
         Environment =
-          lib.mapAttrsToList (name: value: "${name}=${value}") environment
+          lib.mapAttrsToList (name: value: "\"${name}=${lib.escape ["\\" "\""] value}\"") environment
           ++ ["PATH=${servicePath}"];
         Slice = "meeting-notes-background.slice";
         CPUWeight = "idle";

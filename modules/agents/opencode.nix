@@ -40,8 +40,8 @@
       }
       // lib.optionalAttrs (config.services ? costo-knowledge && config.services.costo-knowledge.enable) {
         knowledge = {
-          type = "local";
-          command = ["${config.services.costo-knowledge.mcpPackage}/bin/costo-knowledge-mcp"];
+          type = "remote";
+          url = config.services.costo-knowledge.mcpUrl;
         };
       }
       // lib.optionalAttrs isLinux {

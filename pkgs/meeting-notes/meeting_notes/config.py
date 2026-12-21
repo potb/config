@@ -1,6 +1,7 @@
 import math
 import os
 import re
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -102,6 +103,13 @@ def _str_or_file(environ, name):
         return Path(path).read_text(encoding="utf-8").strip()
     except OSError:
         return ""
+
+
+def _argv(environ, name):
+    try:
+        return tuple(shlex.split(environ.get(name) or ""))
+    except ValueError as error:
+        raise ValueError(f"{name} is not a valid command line: {error}") from None
 
 
 def _list(environ, name):
@@ -249,6 +257,7 @@ class Config:
     ocr_gate_share_label: str = SHARE_LABEL
     ocr_gate_transcript_cue: str = TRANSCRIPT_CUE
     context_command: str = ""
+    finished_command: tuple[str, ...] = ()
 
     @classmethod
     def from_env(cls, environ=os.environ):
@@ -281,6 +290,7 @@ class Config:
             opencode=_str(environ, "MEETING_NOTES_OPENCODE", "opencode"),
             notes_model=_str(environ, "MEETING_NOTES_NOTES_MODEL", "claude-agent/sonnet"),
             context_command=_str(environ, "MEETING_NOTES_CONTEXT_COMMAND", ""),
+            finished_command=_argv(environ, "MEETING_NOTES_FINISHED_COMMAND"),
             tesseract=_str(environ, "MEETING_NOTES_TESSERACT", "tesseract"),
             ocr_languages=_str(environ, "MEETING_NOTES_OCR_LANGUAGES", "eng+fra"),
             retention_days=_retention(environ, "MEETING_NOTES_RETENTION_DAYS", 7),

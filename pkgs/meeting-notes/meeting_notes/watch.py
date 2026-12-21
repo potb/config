@@ -34,6 +34,8 @@ SILENCE_SECONDS = 90
 FETCH_TIMEOUT = 3 * 3600
 NOTES_TIMEOUT = 3600
 DEFAULT_TIMEOUT = 60
+FINISHED_TIMEOUT = 60
+SAVED = {state.DONE, state.POSTED, state.DM_ONLY}
 KILL_GRACE = 10
 TIMEOUT_CODE = 124
 MAX_ATTEMPTS = 3
@@ -431,17 +433,30 @@ class Watcher:
             finally:
                 briefs.join()
             with state.locked(self.cfg.state_path) as st:
-                unfinished = [
-                    mid
-                    for mid in ready[:NOTES_BATCH]
-                    if (state.processed(st, mid) or {}).get("status") not in state.TERMINAL
-                ]
+                statuses = {mid: (state.processed(st, mid) or {}).get("status") for mid in batch}
+            unfinished = [mid for mid in batch if statuses[mid] not in state.TERMINAL]
             for mid in unfinished:
                 self._attempt(mid, f"notes run exited {result.returncode} without finishing")
+            if any(status in SAVED for status in statuses.values()):
+                self._finished(now)
             for mid in ready[:NOTES_BATCH]:
                 if mid not in unfinished:
                     self._glossary(mid, now)
             return True
+
+    def _finished(self, now):
+        argv = list(self.cfg.finished_command)
+        if not argv:
+            return
+        log = self.cfg.runs_dir / f"{stamp(now)}-finished.log"
+        try:
+            self.cfg.runs_dir.mkdir(parents=True, exist_ok=True)
+            result = self.run(argv, cwd=None, timeout=FINISHED_TIMEOUT, log=log)
+        except Exception:
+            LOG.exception("finished command %s failed to start", argv[0])
+            return
+        if result.returncode:
+            LOG.warning("finished command %s exited %s, see %s", argv[0], result.returncode, log)
 
     def _glossary(self, mid, now):
         scratch = self.cfg.runs_dir / f"{stamp(now)}-glossary-{mid}.json"
