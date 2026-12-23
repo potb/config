@@ -3,8 +3,23 @@
   pkgs,
   ...
 }: let
-  inherit (builtins) listToAttrs map toString;
-  toml = pkgs.formats.toml {};
+  inherit (builtins) isAttrs isList listToAttrs map toJSON toString;
+  inherit (lib) concatMapStringsSep concatStringsSep mapAttrsToList;
+
+  inlineValue = value:
+    if isAttrs value
+    then "{ ${concatStringsSep ", " (mapAttrsToList inlineEntry value)} }"
+    else if isList value
+    then "[${concatMapStringsSep ", " inlineValue value}]"
+    else toJSON value;
+  inlineEntry = name: value: "${name} = ${inlineValue value}";
+  inlineEntries = attrs: concatStringsSep "\n" (mapAttrsToList inlineEntry attrs);
+  tomlTable = name: attrs: "[${name}]\n${inlineEntries attrs}\n";
+  tomlTableList = name: concatMapStringsSep "\n" (attrs: "[[${name}]]\n${inlineEntries attrs}\n");
+  tomlTables = name: tables:
+    concatStringsSep "\n" (
+      ["[${name}]\n"] ++ mapAttrsToList (key: tomlTable "${name}.${key}") tables
+    );
 
   caseFanCurve = [
     {
@@ -33,25 +48,27 @@
     }
   ];
 
-  aioPumpCurve = [
+  pumpSpeed = 90;
+
+  radiatorFanCurve = [
     {
-      temp = 34.0;
-      speed = 40;
-    }
-    {
-      temp = 35.0;
+      temp = 26.0;
       speed = 50;
     }
     {
-      temp = 40.0;
+      temp = 30.0;
       speed = 60;
     }
     {
-      temp = 45.0;
+      temp = 33.0;
       speed = 75;
     }
     {
-      temp = 50.0;
+      temp = 36.0;
+      speed = 90;
+    }
+    {
+      temp = 38.0;
       speed = 100;
     }
     {
@@ -76,7 +93,7 @@
 
   krakenLcd = {
     mode = "liquid";
-    brightness = 50;
+    brightness = 100;
     orientation = 0;
   };
 
@@ -149,7 +166,7 @@
 
   profileIds = {
     caseFans = "8b2c6b38-a189-4a26-8b42-7ff73a739e55";
-    aioPump = "92f094b5-2f4d-4fa3-b951-3d9f292b3414";
+    radiatorFans = "92f094b5-2f4d-4fa3-b951-3d9f292b3414";
     silentHysteresis = "e6f8d67e-ab79-4456-8323-a9deff4235fa";
   };
 
@@ -174,7 +191,7 @@
       hw.spd5118
     );
 
-  configFile = toml.generate "coolercontrol-config.toml" {
+  daemonConfig = {
     devices = deviceRegistry;
     legacy690 = {};
 
@@ -182,8 +199,8 @@
       ${hw.amdgpu}.fan1.profile_uid = "0";
 
       ${hw.kraken} = {
-        fan.profile_uid = profileIds.aioPump;
-        pump.profile_uid = profileIds.aioPump;
+        fan.profile_uid = profileIds.radiatorFans;
+        pump.speed_fixed = pumpSpeed;
         lcd.lcd =
           krakenLcd
           // {
@@ -207,9 +224,9 @@
         curve = caseFanCurve;
       })
       (mkGraphProfile {
-        id = profileIds.aioPump;
-        name = "AIO pump";
-        curve = aioPumpCurve;
+        id = profileIds.radiatorFans;
+        name = "Radiator fans";
+        curve = radiatorFanCurve;
       })
     ];
 
@@ -233,11 +250,23 @@
       drivetemp_suspend = false;
     };
   };
+
+  configFile = pkgs.writeText "coolercontrol-config.toml" (concatStringsSep "\n" [
+    (tomlTable "devices" daemonConfig.devices)
+    (tomlTable "legacy690" daemonConfig.legacy690)
+    (tomlTables "device-settings" daemonConfig.device-settings)
+    (tomlTableList "profiles" daemonConfig.profiles)
+    (tomlTableList "functions" daemonConfig.functions)
+    (tomlTable "settings" daemonConfig.settings)
+  ]);
 in {
   programs.coolercontrol.enable = true;
 
   systemd.tmpfiles.rules = [
     "d /etc/coolercontrol 0755 root root -"
-    "C /etc/coolercontrol/config.toml 0644 root root - ${configFile}"
   ];
+
+  systemd.services.coolercontrold.preStart = ''
+    install -m 0644 ${configFile} /etc/coolercontrol/config.toml
+  '';
 }
