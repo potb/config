@@ -3,7 +3,12 @@
     localSystem = final.stdenv.hostPlatform.system;
     config = {inherit (final.config) allowUnfree;};
   };
+  kernelPkgs = import inputs.nixpkgs-kernel {
+    localSystem = final.stdenv.hostPlatform.system;
+    config = {inherit (final.config) allowUnfree;};
+  };
 in {
+  linuxPackages_amdgpu = kernelPkgs.linuxKernel.packages.linux_7_3;
   qwertyFr = final.callPackage ../pkgs/qwerty-fr/package.nix {
     src = inputs.qwerty-fr;
   };

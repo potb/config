@@ -10,6 +10,10 @@
       url = "github:NixOS/nixpkgs/a349d4b3ce421fa2a68b233bf13609665ebf0884";
     };
 
+    nixpkgs-kernel = {
+      url = "github:NixOS/nixpkgs/fecad1098bcebbae80e4954b6fc1c8733a30027f";
+    };
+
     determinate = {
       url = "https://flakehub.com/f/DeterminateSystems/determinate/*";
     };
