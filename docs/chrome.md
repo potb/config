@@ -11,7 +11,7 @@ Chrome, and above all the headless instances agent-browser starts, leave
 `/tmp/scoped_dir*` behind when they are killed. Over a few days of uptime this
 grew to a very large number of entries on charon.
 
-charon keeps `/tmp` on disk and sets `boot.tmp.cleanOnBoot`, so
+charon keeps `/tmp` on disk and normally sets `boot.tmp.cleanOnBoot`, so
 `systemd-tmpfiles-setup` deletes all of `/tmp` during boot, and nothing after
 `sysinit.target` starts until it finishes. With that many entries it took
 tens of seconds. The kernel command line has `quiet` and `loglevel=0`, so the
@@ -19,6 +19,10 @@ screen stayed black without greetd, the machine looked hung, and rebooting
 killed the cleanup so the next boot started over. In November 2026 this
 looked like broken NixOS generations, although older generations failed the
 same way.
+
+The setting is temporarily off since 2026-12-23, because an agent workflow
+resumes after the reboot from files kept in `/tmp/opencode`. Set it back to
+`true` once that work is done. Until then only the daily age rules empty `/tmp`.
 
 The `e` rules in `chrome.nix` make the daily `systemd-tmpfiles-clean.timer`
 delete the contents of those directories once they are older than a day. The
