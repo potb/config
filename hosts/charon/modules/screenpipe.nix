@@ -20,7 +20,10 @@ in {
         ExecStart = "${pkgs.screenpipe}/bin/screenpipe record --port 3030 --disable-telemetry --disable-audio --language french --language english";
         Environment =
           ["SCREENPIPE_WAYLAND_CAPTURE=grim" "OW_LANG=eng+fra"]
-          ++ lib.optional gpuOcr "OW_GPU_SOCKET=%t/meeting-notes/ocr.sock";
+          ++ lib.optionals gpuOcr [
+            "OW_GPU_SOCKET=%t/meeting-notes/ocr.sock"
+            "OW_GPU_TIMEOUT=180"
+          ];
         Restart = "always";
         RestartSec = 10;
       };

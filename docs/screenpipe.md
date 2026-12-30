@@ -79,9 +79,12 @@ paragraph and line per detected text line, and one word row per word, the
 line box split between its words in proportion to their length, with the
 line score as confidence. Nothing runs on the CPU but the request. When the
 socket is missing, the server is still compiling its shapes, or it does not
-answer within `OW_GPU_TIMEOUT` seconds (30), the wrapper logs
+answer within `OW_GPU_TIMEOUT` seconds, the wrapper logs
 `ocrwrap: gpu unavailable` or `ocrwrap: gpu refused` and runs the tesseract
-pipeline above.
+pipeline above. charon sets the timeout to 180 seconds instead of the default
+30: the server reads one image at a time, so behind a meeting's backlog a
+request can wait longer than 30 seconds, and the tesseract fallback then takes
+CPU from the server while the server still reads the abandoned image.
 
 ### Measured on charon (i9-14900K)
 
