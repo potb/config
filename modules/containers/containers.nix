@@ -9,6 +9,10 @@
 
     virtualisation.docker.enable = true;
     users.users.potb.extraGroups = lib.mkAfter ["docker"];
+
+    services.udev.extraRules = ''
+      ACTION=="add", SUBSYSTEM=="net", KERNEL=="veth*|br-*|docker0", RUN+="${pkgs.procps}/bin/sysctl -qw net.ipv6.conf.%k.disable_ipv6=1"
+    '';
   };
 
   darwin = {};

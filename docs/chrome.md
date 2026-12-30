@@ -37,6 +37,18 @@ To check whether `/tmp` is filling up again, count its entries:
 ls -f /tmp | wc -l
 ```
 
+## ERR_NETWORK_CHANGED with Docker
+
+Chrome aborts requests and shows `ERR_NETWORK_CHANGED` when a host interface
+address changes. Each container start or stop adds or removes a `veth`
+interface with an IPv6 link-local address, which counts as such a change.
+
+A udev rule in `modules/containers/containers.nix` disables IPv6 on `veth*`,
+`br-*` and `docker0` when they are added. Interfaces that already exist keep
+their address until they are recreated or the host reboots. Creating a Docker
+network still adds an IPv4 address to its bridge, so it can still interrupt
+Chrome. IPv6 Docker networks are not supported on the host side with this rule.
+
 ## Extensions
 
 Bitwarden is the one extension the configuration installs; the rest come from
