@@ -25,11 +25,12 @@
             rocmSupport = true;
           }).overrideAttrs (attrs: {
             patches = (attrs.patches or []) ++ [./migraphx-model-cache-key.patch];
-            cmakeFlags = map (flag:
-              if isHipArchitectures flag
-              then hipArchitectures
-              else flag)
-            attrs.cmakeFlags;
+            cmakeFlags =
+              map (flag:
+                if isHipArchitectures flag
+                then hipArchitectures
+                else flag)
+              attrs.cmakeFlags;
           });
       in
         (super.onnxruntime.override {onnxruntime = native;}).overrideAttrs (attrs: {
